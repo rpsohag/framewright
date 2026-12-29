@@ -1,0 +1,463 @@
+#include "ui/Inspector.h"
+
+#include "render/ClipLayout.h"
+#include "ui/Controller.h"
+#include "ui/Theme.h"
+#include "ui/Widgets.h"
+
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QFontComboBox>
+#include <QHBoxLayout>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSet>
+#include <QSpinBox>
+#include <QVBoxLayout>
+
+namespace fw {
+namespace {
+
+constexpr Rational kRates[] = {{24000, 1001}, {24, 1}, {25, 1}, {30000, 1001}, {30, 1}, {50, 1}, {60000, 1001}, {60, 1}};
+
+double seconds(TimeUs t) { return double(t) / kSecond; }
+TimeUs micros(double s) { return TimeUs(std::llround(s * kSecond)); }
+
+} // namespace
+
+Inspector::Inspector(Controller* c, QWidget* parent) : QFrame(parent), m_c(c)
+{
+    setObjectName("panel");
+    setMinimumWidth(250);
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    auto* head = new QVBoxLayout;
+    head->setContentsMargins(14, 11, 14, 8);
+    head->setSpacing(2);
+    m_title = new QLabel;
+    m_title->setObjectName("panelTitle");
+    m_subtitle = new QLabel;
+    m_subtitle->setObjectName("dim");
+    for (auto* l : {m_title, m_subtitle}) l->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // long names must not widen the panel
+    head->addWidget(m_title);
+    head->addWidget(m_subtitle);
+    outer->addLayout(head);
+
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* content = new QWidget;
+    m_body = new QVBoxLayout(content);
+    m_body->setContentsMargins(14, 0, 8, 14);
+    m_body->setSpacing(0);
+    scroll->setWidget(content);
+    outer->addWidget(scroll, 1);
+
+    buildProject();
+    buildText();
+    buildTransform();
+    buildAudio();
+    buildTransition();
+    buildAdjust();
+    m_body->addStretch();
+
+    connect(&c->session, &EditorSession::projectChanged, this, &Inspector::refresh);
+    connect(&c->session, &EditorSession::selectionChanged, this, &Inspector::refresh);
+    refresh();
+}
+
+bool Inspector::eventFilter(QObject* o, QEvent* e)
+{
+    if (e->type() == QEvent::Wheel && !static_cast<QWidget*>(o)->hasFocus()) {
+        e->ignore();
+        return true;
+    }
+    if (o == m_text && e->type() == QEvent::FocusOut) m_c->session.sealMerge();
+    return QFrame::eventFilter(o, e);
+}
+
+QVBoxLayout* Inspector::section(const QString& title, QWidget** container)
+{
+    auto* box = new QWidget;
+    auto* l = new QVBoxLayout(box);
+    l->setContentsMargins(0, 10, 0, 10);
+    l->setSpacing(7);
+    auto* line = new QFrame;
+    line->setFixedHeight(1);
+    line->setStyleSheet("background: #2e3138;");
+    l->addWidget(line);
+    auto* t = new QLabel(title);
+    t->setObjectName("sectionTitle");
+    t->setContentsMargins(0, 8, 0, 0);
+    l->addWidget(t);
+    m_body->addWidget(box);
+    *container = box;
+    return l;
+}
+
+SliderRow* Inspector::bind(SliderRow* row, const QString& label, std::function<void(Clip&, double)> set)
+{
+    connect(row, &SliderRow::valueEdited, this, [this, label, set = std::move(set)](double v) { editClip(label, [&](Clip& c) { set(c, v); }, true); });
+    connect(row, &SliderRow::editingFinished, this, [this] { m_c->session.sealMerge(); });
+    return row;
+}
+
+void Inspector::editClip(const QString& label, const std::function<void(Clip&)>& fn, bool merge)
+{
+    const auto* c = m_c->selectedClip();
+    if (!c) return;
+    m_c->session.edit(label, [&, id = c->id](Project& p) {
+        auto* clip = p.clip(id);
+        if (!clip || p.tracks[p.trackIndexOfClip(id)].locked) return false;
+        fn(*clip);
+        return true;
+    }, merge ? label + c->id : QString());
+}
+
+void Inspector::editText(const QString& label, const std::function<void(TextStyle&)>& fn, bool merge)
+{
+    editClip(label, [&](Clip& c) { if (c.type == ClipType::Text) fn(c.text); }, merge);
+}
+
+void Inspector::buildProject()
+{
+    auto* l = section("Project", &m_projectBox);
+    auto* size = new QHBoxLayout;
+    auto* sl = new QLabel("Canvas");
+    sl->setObjectName("dim");
+    sl->setFixedWidth(68);
+    size->addWidget(sl);
+    for (auto** s : {&m_width, &m_height}) {
+        *s = new QSpinBox;
+        (*s)->setRange(16, 7680);
+        (*s)->setSingleStep(2);
+        (*s)->setKeyboardTracking(false);
+        (*s)->installEventFilter(this);
+        connect(*s, &QSpinBox::valueChanged, this, [this] {
+            const int w = m_width->value() & ~1, h = m_height->value() & ~1; // video formats need even sizes
+            m_c->session.edit("Canvas size", [=](Project& p) { p.width = w; p.height = h; return true; }, "canvas");
+        });
+    }
+    m_width->setAccessibleName("Canvas width");
+    m_height->setAccessibleName("Canvas height");
+    size->addWidget(m_width, 1);
+    size->addWidget(new QLabel(QString::fromUtf8("×")));
+    size->addWidget(m_height, 1);
+    l->addLayout(size);
+    auto* rate = new QHBoxLayout;
+    auto* rl = new QLabel("Frame rate");
+    rl->setObjectName("dim");
+    rl->setFixedWidth(68);
+    rate->addWidget(rl);
+    m_fps = new CalmComboBox;
+    m_fps->setAccessibleName("Frame rate");
+    for (const auto r : kRates) m_fps->addItem(QStringLiteral("%1 fps").arg(r.value(), 0, 'g', 4));
+    connect(m_fps, &QComboBox::activated, this, [this](int i) { m_c->session.edit("Frame rate", [r = kRates[i]](Project& p) { ops::setFrameRate(p, r); return true; }); });
+    rate->addWidget(m_fps, 1);
+    l->addLayout(rate);
+    m_projectInfo = new QLabel;
+    m_projectInfo->setObjectName("dim");
+    m_projectInfo->setWordWrap(true);
+    l->addWidget(m_projectInfo);
+}
+
+void Inspector::buildText()
+{
+    auto* l = section("Text", &m_textBox);
+    m_text = new QPlainTextEdit;
+    m_text->setFixedHeight(78);
+    m_text->setPlaceholderText("Type your text");
+    m_text->setTabChangesFocus(true);
+    m_text->installEventFilter(this);
+    m_text->setAccessibleName("Text content");
+    connect(m_text, &QPlainTextEdit::textChanged, this, [this] { editText("Edit text", [&](TextStyle& t) { t.text = m_text->toPlainText(); }, true); });
+    l->addWidget(m_text);
+    m_font = new QFontComboBox;
+    m_font->installEventFilter(this);
+    m_font->setAccessibleName("Font");
+    m_font->setMinimumWidth(80);
+    m_font->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    connect(m_font, &QFontComboBox::currentFontChanged, this, [this](const QFont& f) { editText("Font", [&](TextStyle& t) { t.family = f.family(); }); });
+    l->addWidget(m_font);
+    m_size = new SliderRow("Size", {10, 400, 1, 80});
+    bind(m_size, "Text size", [](Clip& c, double v) { c.text.size = v; });
+    l->addWidget(m_size);
+
+    auto* row = new QHBoxLayout;
+    row->setSpacing(2);
+    m_bold = iconButton("bold", "Bold");
+    m_italic = iconButton("italic", "Italic");
+    for (auto* b : {m_bold, m_italic}) b->setCheckable(true);
+    connect(m_bold, &QToolButton::clicked, this, [this](bool on) { editText("Bold", [=](TextStyle& t) { t.bold = on; }); });
+    connect(m_italic, &QToolButton::clicked, this, [this](bool on) { editText("Italic", [=](TextStyle& t) { t.italic = on; }); });
+    row->addWidget(m_bold);
+    row->addWidget(m_italic);
+    row->addSpacing(8);
+    auto* group = new QButtonGroup(this);
+    const std::pair<const char*, const char*> aligns[] = {{"align-left", "Align left"}, {"align-center", "Align centre"}, {"align-right", "Align right"}};
+    for (int i = 0; i < 3; ++i) {
+        m_align[i] = iconButton(aligns[i].first, aligns[i].second);
+        m_align[i]->setCheckable(true);
+        group->addButton(m_align[i], i);
+        row->addWidget(m_align[i]);
+    }
+    connect(group, &QButtonGroup::idClicked, this, [this](int i) { editText("Alignment", [=](TextStyle& t) { t.align = i; }); });
+    row->addStretch();
+    m_color = new ColorButton("Text colour");
+    connect(m_color, &ColorButton::colorPicked, this, [this](const QColor& c) { editText("Text colour", [=](TextStyle& t) { t.color = c; }); });
+    row->addWidget(m_color);
+    l->addLayout(row);
+
+    auto* extra = new QHBoxLayout;
+    m_shadow = new QCheckBox("Shadow");
+    connect(m_shadow, &QCheckBox::clicked, this, [this](bool on) { editText("Shadow", [=](TextStyle& t) { t.shadow = on; }); });
+    m_hasBackground = new QCheckBox("Background");
+    connect(m_hasBackground, &QCheckBox::clicked, this, [this](bool on) { editText("Background", [=](TextStyle& t) { t.background = on; }); });
+    m_background = new ColorButton("Background colour");
+    connect(m_background, &ColorButton::colorPicked, this, [this](const QColor& c) { editText("Background colour", [=](TextStyle& t) { t.backgroundColor = c; t.background = true; }); });
+    extra->addWidget(m_shadow);
+    extra->addSpacing(10);
+    extra->addWidget(m_hasBackground);
+    extra->addStretch();
+    extra->addWidget(m_background);
+    l->addLayout(extra);
+}
+
+void Inspector::buildTransform()
+{
+    auto* l = section("Position and size", &m_transformBox);
+    m_scale = bind(new SliderRow("Scale", {5, 400, 1, 100, 0, "%"}), "Scale", [](Clip& c, double v) { c.scale = v / 100; });
+    m_x = bind(new SliderRow("X", {-100, 100, 0.5, 0, 1, "%"}), "Position X", [](Clip& c, double v) { c.posX = v / 100; });
+    m_y = bind(new SliderRow("Y", {-100, 100, 0.5, 0, 1, "%"}), "Position Y", [](Clip& c, double v) { c.posY = v / 100; });
+    m_rotation = bind(new SliderRow("Rotation", {-180, 180, 1, 0, 0, QString::fromUtf8("°")}), "Rotation", [](Clip& c, double v) { c.rotation = v; });
+    m_opacity = bind(new SliderRow("Opacity", {0, 100, 1, 100, 0, "%"}), "Opacity", [](Clip& c, double v) { c.opacity = v / 100; });
+    for (auto* r : {m_scale, m_x, m_y, m_rotation, m_opacity}) l->addWidget(r);
+    auto* row = new QHBoxLayout;
+    m_fit = new QPushButton("Fit");
+    m_fit->setToolTip("Show the whole picture inside the canvas");
+    m_fill = new QPushButton("Fill");
+    m_fill->setToolTip("Cover the whole canvas, cropping what does not fit");
+    auto* reset = new QPushButton("Reset");
+    reset->setToolTip("Back to the original position, size, rotation and opacity");
+    connect(m_fit, &QPushButton::clicked, this, [this] { setScaleTo(false); });
+    connect(m_fill, &QPushButton::clicked, this, [this] { setScaleTo(true); });
+    connect(reset, &QPushButton::clicked, this, [this] {
+        editClip("Reset transform", [](Clip& c) { c.posX = c.posY = c.rotation = 0; c.scale = c.opacity = 1; });
+    });
+    for (auto* b : {m_fit, m_fill, reset}) row->addWidget(b, 1);
+    l->addLayout(row);
+}
+
+void Inspector::setScaleTo(bool fill)
+{
+    const auto& p = m_c->session.project();
+    const auto* c = m_c->selectedClip();
+    if (!c) return;
+    const QSizeF canvas(p.width, p.height), s = contentSize(p, *c, canvas);
+    const double scale = fill ? std::max(canvas.width() / s.width(), canvas.height() / s.height()) : 1.0;
+    editClip(fill ? "Fill canvas" : "Fit canvas", [=](Clip& k) { k.posX = k.posY = 0; k.scale = scale; });
+}
+
+void Inspector::buildAdjust()
+{
+    auto* l = section("Colour", &m_adjustBox);
+    m_brightness = bind(new SliderRow("Brightness", {-100, 100, 1, 0}), "Brightness", [](Clip& c, double v) { c.brightness = v / 100; });
+    m_contrast = bind(new SliderRow("Contrast", {-100, 100, 1, 0}), "Contrast", [](Clip& c, double v) { c.contrast = v / 100; });
+    m_saturation = bind(new SliderRow("Saturation", {-100, 100, 1, 0}), "Saturation", [](Clip& c, double v) { c.saturation = v / 100; });
+    for (auto* r : {m_brightness, m_contrast, m_saturation}) l->addWidget(r);
+}
+
+void Inspector::buildAudio()
+{
+    auto* l = section("Audio", &m_audioBox);
+    m_volume = bind(new SliderRow("Volume", {0, 200, 1, 100, 0, "%"}), "Volume", [](Clip& c, double v) { c.volume = v / 100; });
+    m_fadeIn = bind(new SliderRow("Fade in", {0, 10, 0.1, 0, 1, " s"}), "Fade in", [](Clip& c, double v) { c.fadeIn = std::min(micros(v), c.duration); });
+    m_fadeOut = bind(new SliderRow("Fade out", {0, 10, 0.1, 0, 1, " s"}), "Fade out", [](Clip& c, double v) { c.fadeOut = std::min(micros(v), c.duration); });
+    for (auto* r : {m_volume, m_fadeIn, m_fadeOut}) l->addWidget(r);
+    m_mute = new QCheckBox("Mute this clip");
+    connect(m_mute, &QCheckBox::clicked, this, [this](bool on) { editClip(on ? "Mute clip" : "Unmute clip", [=](Clip& c) { c.muted = on; }); });
+    l->addWidget(m_mute);
+}
+
+void Inspector::buildTransition()
+{
+    auto* l = section("Transition", &m_transitionBox);
+    m_transition = new CalmComboBox;
+    m_transition->setAccessibleName("Transition");
+    m_transition->setMaxVisibleItems(18);
+    m_transition->addItem(transitionName(TransitionType::None), int(TransitionType::None));
+    for (const auto& group : transitionGroups()) {
+        m_transition->insertSeparator(m_transition->count());
+        for (const auto type : group.types) m_transition->addItem(transitionName(type), int(type));
+    }
+    connect(m_transition, &QComboBox::activated, this, [this](int row) {
+        const auto type = TransitionType(m_transition->itemData(row).toInt());
+        if (const auto* tr = currentTransition()) m_c->session.edit("Transition", [&, id = tr->id](Project& p) { return ops::setTransitionType(p, id, type); });
+        else if (const auto* c = m_c->selectedClip(); c && type != TransitionType::None)
+            m_c->session.edit("Transition", [&, id = c->id](Project& p) { return !ops::addTransitionAtCut(p, id, type).isEmpty(); });
+    });
+    l->addWidget(m_transition);
+    m_transitionDuration = new SliderRow("Length", {0.1, 5, 0.1, 0.5, 1, " s"});
+    connect(m_transitionDuration, &SliderRow::valueEdited, this, [this](double v) {
+        const Clip* c = nullptr;
+        if (const auto* tr = currentTransition(&c))
+            m_c->session.edit("Transition length", [&, id = tr->id, end = c->start + tr->offset + micros(v)](Project& p) { return ops::trimTransition(p, id, ops::Edge::End, end); }, "tl" + tr->id);
+    });
+    connect(m_transitionDuration, &SliderRow::editingFinished, this, [this] { m_c->session.sealMerge(); });
+    l->addWidget(m_transitionDuration);
+    m_cutBox = new QWidget;
+    auto* cutRow = new QHBoxLayout(m_cutBox);
+    cutRow->setContentsMargins(0, 0, 0, 0);
+    const std::tuple<const char*, const char*, double> places[] = {{"Before cut", "End exactly on the cut", 1.0}, {"Centred", "Half before and half after the cut", 0.5}, {"After cut", "Start exactly on the cut", 0.0}};
+    for (const auto& [name, tip, part] : places) {
+        auto* b = new QPushButton(name);
+        b->setToolTip(tip);
+        connect(b, &QPushButton::clicked, this, [this, part] { alignToCut(part); });
+        cutRow->addWidget(b, 1);
+    }
+    l->addWidget(m_cutBox);
+    m_transitionHint = new QLabel;
+    m_transitionHint->setObjectName("dim");
+    m_transitionHint->setWordWrap(true);
+    l->addWidget(m_transitionHint);
+    m_transitionRemove = new QPushButton("Remove transition");
+    connect(m_transitionRemove, &QPushButton::clicked, m_c->actions.remove, &QAction::trigger);
+    l->addWidget(m_transitionRemove);
+}
+
+const Transition* Inspector::currentTransition(const Clip** carrier) const
+{
+    if (const auto* tr = m_c->session.project().transition(m_c->session.selectedTransition(), carrier)) return tr;
+    const auto* c = m_c->selectedClip();
+    if (carrier) *carrier = c;
+    return c ? ops::cutTransition(*c) : nullptr;
+}
+
+void Inspector::alignToCut(double part)
+{
+    const Clip* c = nullptr;
+    if (const auto* tr = currentTransition(&c))
+        m_c->session.edit("Move transition", [&, id = tr->id, start = c->start - TimeUs(double(tr->duration) * part)](Project& p) { return ops::moveTransition(p, id, start); });
+}
+
+void Inspector::refreshTransition(const Clip& c, const Transition* tr)
+{
+    const auto& p = m_c->session.project();
+    const auto& track = p.tracks[p.trackIndexOfClip(c.id)];
+    m_transition->setCurrentIndex(m_transition->findData(int(tr ? tr->type : TransitionType::None)));
+    m_transitionDuration->setVisible(tr);
+    m_transitionHint->setVisible(tr);
+    m_transitionRemove->setVisible(!m_c->session.selectedTransition().isEmpty());
+    m_transitionBox->setEnabled(!track.locked);
+    m_cutBox->setVisible(false);
+    if (!tr) return;
+    m_transitionDuration->setValue(seconds(tr->duration));
+    int index = 0;
+    while (track.clips[index].id != c.id) ++index;
+    const auto sides = ops::transitionSides(track, index, *tr);
+    m_cutBox->setVisible(sides.from && sides.to == &c && sides.from != &c);
+    // These only decide which picture shows where, so between two identical pictures nothing can be seen.
+    static const QSet<TransitionType> needsTwo{TransitionType::Dissolve, TransitionType::WipeLeft, TransitionType::WipeRight, TransitionType::WipeUp, TransitionType::WipeDown,
+                                               TransitionType::WipeDiagonal, TransitionType::Clock, TransitionType::Blinds, TransitionType::Split, TransitionType::Iris,
+                                               TransitionType::Diamond, TransitionType::Checker};
+    if (sides.from == sides.to)
+        m_transitionHint->setText(needsTwo.contains(tr->type)
+                                      ? QStringLiteral("<span style='color:#f2c14e'>%1 cannot be seen in the middle of a clip, because both sides show the same picture.</span> "
+                                                       "Move it to a cut, or pick a kind that works here, such as Glitch, Flash, Blur or Spin.").arg(transitionName(tr->type))
+                                      : QStringLiteral("Plays as an effect inside %1.").arg(p.clipLabel(c).toHtmlEscaped()));
+    else if (sides.from && sides.to) m_transitionHint->setText(QStringLiteral("From %1 to %2.").arg(p.clipLabel(*sides.from), p.clipLabel(*sides.to)).toHtmlEscaped());
+    else m_transitionHint->setText(sides.from ? "The clip ends with it." : "The clip starts with it.");
+}
+
+void Inspector::focusText()
+{
+    m_text->setFocus();
+    m_text->selectAll();
+}
+
+void Inspector::refresh()
+{
+    const auto& p = m_c->session.project();
+    const auto count = m_c->session.selection().size();
+    const auto* c = m_c->selectedClip();
+    const auto setTitle = [this](const QString& title, const QString& subtitle) {
+        m_title->setText(title);
+        m_title->setToolTip(title);
+        m_subtitle->setText(subtitle);
+    };
+    const Clip* carrier = nullptr;
+    if (const auto* tr = p.transition(m_c->session.selectedTransition(), &carrier)) {
+        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_adjustBox, m_audioBox}) w->setVisible(false);
+        m_transitionBox->setVisible(true);
+        m_subtitle->setWordWrap(false);
+        setTitle(transitionName(tr->type), QStringLiteral("Transition on %1, at %2").arg(p.trackLabel(p.trackIndexOfClip(carrier->id)), formatTimecode(carrier->start + tr->offset, p.fps)));
+        refreshTransition(*carrier, tr);
+        return;
+    }
+    const bool visual = c && clipHasVideo(p, *c) && p.tracks[p.trackIndexOfClip(c->id)].kind == TrackKind::Video;
+    const bool text = c && c->type == ClipType::Text;
+    m_projectBox->setVisible(count == 0);
+    m_textBox->setVisible(text);
+    m_transformBox->setVisible(visual);
+    m_transitionBox->setVisible(visual);
+    m_adjustBox->setVisible(visual && !text);
+    m_audioBox->setVisible(c && clipHasAudio(p, *c));
+
+    if (count == 0) {
+        setTitle(p.name, "Select a clip to edit it");
+        const QSignalBlocker a(m_width), b(m_height);
+        m_width->setValue(p.width);
+        m_height->setValue(p.height);
+        for (int i = 0; i < int(std::size(kRates)); ++i)
+            if (kRates[i] == p.fps) m_fps->setCurrentIndex(i);
+        int clips = 0;
+        for (const auto& t : p.tracks) clips += int(t.clips.size());
+        m_projectInfo->setText(QStringLiteral("%1 clips on %2 tracks, %3 long").arg(clips).arg(p.tracks.size()).arg(formatDuration(p.duration())));
+        return;
+    }
+    if (!c) {
+        setTitle(QStringLiteral("%1 clips selected").arg(count), "Move, copy or delete them together, or select one clip to edit its properties.");
+        m_subtitle->setWordWrap(true);
+        return;
+    }
+    m_subtitle->setWordWrap(false);
+    const int ti = p.trackIndexOfClip(c->id);
+    const bool locked = p.tracks[ti].locked;
+    setTitle(p.clipLabel(*c), QStringLiteral("%1 on %2, %3 s%4").arg(text ? "Text" : visual ? "Clip" : "Audio", p.trackLabel(ti)).arg(seconds(c->duration), 0, 'f', 2)
+                                  .arg(locked ? ", track locked" : ""));
+    for (auto* w : {m_textBox, m_transformBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setEnabled(!locked);
+
+    if (text) {
+        const auto& t = c->text;
+        const QSignalBlocker a(m_text), b(m_font);
+        if (m_text->toPlainText() != t.text) m_text->setPlainText(t.text); // resetting would move the cursor while typing
+        if (m_font->currentFont().family() != t.family) m_font->setCurrentFont(QFont(t.family));
+        m_size->setValue(t.size);
+        m_bold->setChecked(t.bold);
+        m_italic->setChecked(t.italic);
+        m_align[std::clamp(t.align, 0, 2)]->setChecked(true);
+        m_color->setColor(t.color);
+        m_background->setColor(t.backgroundColor);
+        m_shadow->setChecked(t.shadow);
+        m_hasBackground->setChecked(t.background);
+    }
+    m_fit->setVisible(!text);
+    m_fill->setVisible(!text);
+    m_scale->setValue(c->scale * 100);
+    m_x->setValue(c->posX * 100);
+    m_y->setValue(c->posY * 100);
+    m_rotation->setValue(c->rotation);
+    m_opacity->setValue(c->opacity * 100);
+    m_brightness->setValue(c->brightness * 100);
+    m_contrast->setValue(c->contrast * 100);
+    m_saturation->setValue(c->saturation * 100);
+    m_volume->setValue(c->volume * 100);
+    m_fadeIn->setValue(seconds(c->fadeIn));
+    m_fadeOut->setValue(seconds(c->fadeOut));
+    m_mute->setChecked(c->muted);
+    if (visual) refreshTransition(*c, currentTransition());
+}
+
+} // namespace fw

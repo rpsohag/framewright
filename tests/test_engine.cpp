@@ -1,0 +1,364 @@
+#include "media/MediaProbe.h"
+#include "preview/PlaybackEngine.h"
+#include "render/AudioMixer.h"
+#include "render/ClipLayout.h"
+#include "render/Compositor.h"
+#include "timeline/EditOps.h"
+
+#include <QElapsedTimer>
+#include <QGuiApplication>
+#include <QSignalSpy>
+#include <QTest>
+#include <QWindow>
+
+using namespace fw;
+
+static QString media(const char* name) { return qEnvironmentVariable("FRAMEWRIGHT_TEST_MEDIA") + "/" + name; }
+
+static MediaAsset import(Project& p, const char* name)
+{
+    auto r = MediaProbe::probe(media(name));
+    if (!r.ok) qFatal("%s: %s", name, qPrintable(r.error));
+    r.asset.id = newId();
+    p.assets.append(r.asset);
+    return r.asset;
+}
+
+static bool isColour(QRgb c, int r, int g, int b, int tol = 8)
+{
+    const bool ok = std::abs(qRed(c) - r) <= tol && std::abs(qGreen(c) - g) <= tol && std::abs(qBlue(c) - b) <= tol;
+    if (!ok) qWarning("got %d,%d,%d wanted %d,%d,%d", qRed(c), qGreen(c), qBlue(c), r, g, b);
+    return ok;
+}
+
+class TestEngine : public QObject {
+    Q_OBJECT
+    std::unique_ptr<Compositor> m_compositor;
+    RenderTarget m_target;
+
+    QImage render(const Project& p, TimeUs t)
+    {
+        m_compositor->render(p, t, m_target);
+        return m_target.toImage(m_compositor->device().context.Get());
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QString error;
+        m_compositor = Compositor::create(D3DDevice::create(&error), &error);
+        QVERIFY2(m_compositor != nullptr, qPrintable(error));
+        qInfo() << "Adapter:" << m_compositor->device().adapterName;
+        m_target = RenderTarget::create(m_compositor->device().device.Get(), 640, 360);
+        QVERIFY(m_target);
+    }
+    void cleanupTestCase()
+    {
+        m_target = {};
+        m_compositor.reset();
+    }
+
+    void hardwareDecodingMatchesColours()
+    {
+        Project p = Project::create();
+        const auto red = import(p, "red.mp4");
+        auto hw = VideoDecoder::open(red.path, m_compositor->device().device.Get(), nullptr);
+        QVERIFY(hw && hw->frameAt(kSecond));
+        qInfo() << "Hardware decoding:" << hw->isHardware();
+        ops::addClipAt(p, ops::makeAssetClip(p, red), 0);
+        QVERIFY(isColour(render(p, kSecond).pixel(320, 180), 0xE0, 0x20, 0x20));
+        QVERIFY(isColour(render(p, 100 * kSecond).pixel(320, 180), 0, 0, 0));
+    }
+
+    void framesMatchTimeline()
+    {
+        Project p = Project::create();
+        ops::addClipAt(p, ops::makeAssetClip(p, import(p, "counter.mp4")), 0);
+        ops::splitClips(p, {}, kSecond);
+        ops::deleteClips(p, {p.tracks[0].clips[0].id}, true); // timeline 0 now shows source 1 s
+        for (const int n : {0, 5, 6, 59, 20}) {
+            const auto grey = [](int y) { return int(std::lround((y - 16) * 255.0 / 219)); };
+            const int l = grey(20 + 7 * (n % 30)), r = grey(20 + 60 * (1 + n / 30));
+            const QImage img = render(p, frameToTime(n, p.fps));
+            QVERIFY(isColour(img.pixel(160, 180), l, l, l, 3));
+            QVERIFY(isColour(img.pixel(480, 180), r, r, r, 3));
+        }
+    }
+
+    void layersOpacityAndTransforms()
+    {
+        Project p = Project::create();
+        ops::addClipAt(p, ops::makeAssetClip(p, import(p, "red.mp4")), 0);
+        const auto id = ops::insertOnNewTrack(p, ops::makeAssetClip(p, import(p, "green.png")), 0);
+        auto* c = p.clip(id);
+        c->scale = 0.5; // 400x300 fits to 480x360, halved: 240x180 around the centre
+        QImage img = render(p, 0);
+        QVERIFY(isColour(img.pixel(320, 180), 0x20, 0xC0, 0x40));
+        QVERIFY(isColour(img.pixel(320 - 125, 180), 0xE0, 0x20, 0x20));
+        QVERIFY(isColour(img.pixel(320 - 115, 180), 0x20, 0xC0, 0x40));
+        c->posX = 0.25;
+        c->opacity = 0.5;
+        img = render(p, 0);
+        QVERIFY(isColour(img.pixel(480, 180), 0x80, 0x70, 0x30));
+        QVERIFY(isColour(img.pixel(340, 180), 0xE0, 0x20, 0x20));
+        c->opacity = 1;
+        c->posX = 0;
+        c->rotation = 90;
+        img = render(p, 0);
+        QVERIFY(isColour(img.pixel(320, 180 - 115), 0x20, 0xC0, 0x40));
+        QVERIFY(isColour(img.pixel(320 - 115, 180), 0xE0, 0x20, 0x20));
+        c->rotation = 0;
+        c->saturation = -1;
+        img = render(p, 0);
+        QVERIFY(std::abs(qRed(img.pixel(320, 180)) - qGreen(img.pixel(320, 180))) <= 2);
+        p.tracks[0].hidden = true;
+        QVERIFY(isColour(render(p, 0).pixel(320, 180), 0xE0, 0x20, 0x20));
+    }
+
+    void rotatedSourceIsUpright()
+    {
+        Project p = Project::create();
+        ops::addClipAt(p, ops::makeAssetClip(p, import(p, "rotated.mp4")), 0);
+        const QImage img = render(p, 0);
+        QVERIFY(isColour(img.pixel(320, 10), 0xE0, 0x20, 0x20)); // portrait, pillarboxed
+        QVERIFY(isColour(img.pixel(100, 180), 0, 0, 0));
+    }
+
+    void transitions_data()
+    {
+        QTest::addColumn<int>("type");
+        for (int i = 1; i < kTransitionCount; ++i) QTest::newRow(qPrintable(transitionName(TransitionType(i)))) << i;
+    }
+    void transitions()
+    {
+        QFETCH(int, type);
+        Project p = Project::create();
+        ops::addClipAt(p, ops::makeAssetClip(p, import(p, "red.mp4")), 0);
+        const auto id = ops::addClipAt(p, ops::makeAssetClip(p, import(p, "blue_1000hz.mp4")), 0);
+        const TimeUs cut = p.clip(id)->start;
+        QVERIFY(!ops::addTransition(p, 0, TransitionType(type), cut, kSecond).isEmpty());
+        QVERIFY(isColour(render(p, cut - 50000).pixel(320, 180), 0xE0, 0x20, 0x20));
+        QVERIFY(isColour(render(p, cut + kSecond).pixel(320, 180), 0x20, 0x40, 0xE0));
+        const QImage mid = render(p, cut + kSecond / 2);
+        const QRgb l = mid.pixel(20, 180), c = mid.pixel(320, 180), r = mid.pixel(620, 180);
+        const auto red = [](QRgb v) { return isColour(v, 0xE0, 0x20, 0x20, 10); };
+        const auto blue = [](QRgb v) { return isColour(v, 0x20, 0x40, 0xE0, 10); };
+        switch (TransitionType(type)) {
+        case TransitionType::Dissolve: QVERIFY(isColour(c, 0x80, 0x30, 0x80, 12)); break;
+        case TransitionType::FadeBlack: QVERIFY(isColour(c, 0, 0, 0, 14)); break;
+        case TransitionType::WipeLeft:
+        case TransitionType::PushLeft:
+            QVERIFY(isColour(l, 0xE0, 0x20, 0x20));
+            QVERIFY(isColour(r, 0x20, 0x40, 0xE0));
+            break;
+        case TransitionType::Spin:
+        case TransitionType::Zoom: QVERIFY(qRed(c) > 0x30 && qRed(c) < 0xD0); break;
+        case TransitionType::Iris:
+            QVERIFY(isColour(c, 0x20, 0x40, 0xE0));
+            QVERIFY(isColour(l, 0xE0, 0x20, 0x20));
+            break;
+        case TransitionType::FadeWhite:
+        case TransitionType::Flash: QVERIFY(isColour(c, 255, 255, 255, 16)); break;
+        case TransitionType::Blur:
+        case TransitionType::Pixelate:
+        case TransitionType::Ripple: QVERIFY(isColour(c, 0x80, 0x30, 0x80, 30)); break;
+        case TransitionType::WipeRight:
+        case TransitionType::PushRight:
+            QVERIFY(blue(l) && red(r));
+            break;
+        case TransitionType::Cover:
+        case TransitionType::Reveal:
+        case TransitionType::WhipPan:
+            QVERIFY(red(l) && blue(r));
+            break;
+        case TransitionType::WipeUp:
+        case TransitionType::PushUp: QVERIFY(red(mid.pixel(320, 20)) && blue(mid.pixel(320, 340))); break;
+        case TransitionType::WipeDown:
+        case TransitionType::PushDown: QVERIFY(blue(mid.pixel(320, 20)) && red(mid.pixel(320, 340))); break;
+        case TransitionType::WipeDiagonal: QVERIFY(blue(mid.pixel(20, 20)) && red(mid.pixel(620, 340))); break;
+        case TransitionType::Clock: QVERIFY(blue(r) && red(l)); break;
+        case TransitionType::Blinds: QVERIFY(blue(mid.pixel(320, 185)) && red(mid.pixel(320, 215))); break;
+        case TransitionType::Split:
+        case TransitionType::Diamond: QVERIFY(blue(c) && red(l) && red(r)); break;
+        case TransitionType::Checker:
+        case TransitionType::Glitch: {
+            int reds = 0, blues = 0;
+            for (int y = 0; y < mid.height(); y += 4)
+                for (int x = 0; x < mid.width(); x += 4) red(mid.pixel(x, y)) ? ++reds : blue(mid.pixel(x, y)) ? ++blues : 0;
+            QVERIFY(reds > 500 && blues > 500);
+            break;
+        }
+        default: QFAIL("untested transition");
+        }
+    }
+
+    void transitionsAtAnyTime()
+    {
+        Project p = Project::create();
+        ops::addClipAt(p, ops::makeAssetClip(p, import(p, "red.mp4")), 0);
+        const auto id = ops::addClipAt(p, ops::makeAssetClip(p, import(p, "blue_1000hz.mp4")), 0);
+        const TimeUs cut = p.clip(id)->start, end = p.clip(id)->end();
+        const auto centre = [&](TimeUs t) { return render(p, t).pixel(320, 180); };
+        const auto tr = ops::addTransition(p, 0, TransitionType::Dissolve, cut - kSecond / 2, kSecond);
+        // Centred on the cut: the next clip already shows before it.
+        QVERIFY(isColour(centre(cut - kSecond / 2 - 40000), 0xE0, 0x20, 0x20));
+        QVERIFY(isColour(centre(cut - kSecond / 4), 0xB0, 0x28, 0x50, 14));
+        QVERIFY(isColour(centre(cut + kSecond / 4), 0x50, 0x38, 0xB0, 14));
+        QVERIFY(isColour(centre(cut + kSecond / 2), 0x20, 0x40, 0xE0));
+        // Inside one clip, as an effect.
+        ops::setTransitionType(p, tr, TransitionType::FadeBlack);
+        ops::moveTransition(p, tr, kSecond);
+        QVERIFY(isColour(centre(kSecond + kSecond / 2), 0, 0, 0, 16));
+        QVERIFY(isColour(centre(2 * kSecond), 0xE0, 0x20, 0x20));
+        QVERIFY(isColour(centre(cut), 0x20, 0x40, 0xE0));
+        // At the end of the last clip, going out to nothing.
+        ops::setTransitionType(p, tr, TransitionType::Dissolve);
+        ops::moveTransition(p, tr, end);
+        QVERIFY(isColour(centre(end - kSecond), 0x20, 0x40, 0xE0, 10));
+        QVERIFY(isColour(centre(end - kSecond / 2), 0x10, 0x20, 0x70, 14));
+    }
+
+    void soundFollowsTransitions()
+    {
+        // The tone clip after a silent one: heard early when the transition starts before the cut, if its file has sound to give.
+        Project p = Project::create();
+        ops::addClipAt(p, ops::makeAssetClip(p, import(p, "red.mp4")), 0);
+        Clip tone = ops::makeAssetClip(p, import(p, "blue_1000hz.mp4"));
+        tone.sourceIn = kSecond;
+        tone.duration = 2 * kSecond;
+        const auto id = ops::addClipAt(p, tone, 0);
+        const TimeUs cut = p.clip(id)->start;
+        AudioMixer mixer;
+        const auto level = [&](TimeUs t) {
+            std::vector<float> buf(4800 * kAudioChannels);
+            mixer.mix(p, timeToSample(t), 4800, buf.data());
+            float peak = 0;
+            for (const float v : buf) peak = std::max(peak, std::abs(v));
+            return peak;
+        };
+        const float full = level(cut + kSecond);
+        QVERIFY(full > 0.05f);
+        QVERIFY(level(cut - 200000) < 0.001f);
+        const auto tr = ops::addTransition(p, 0, TransitionType::Dissolve, cut - kSecond / 2, kSecond);
+        QVERIFY(level(cut - 400000) > 0.1f * full && level(cut - 400000) < 0.6f * full);
+        QVERIFY(level(cut + 550000) > 0.9f * full);
+        // In the middle of a clip it leaves the sound alone; at the end it fades it out.
+        ops::moveTransition(p, tr, cut + 600000);
+        QVERIFY(level(cut + kSecond) > 0.9f * full);
+        ops::moveTransition(p, tr, cut + 5 * kSecond);
+        QVERIFY(level(cut + 1900000) < 0.3f * full);
+    }
+
+    /// No effect may jump at its ends: it has to begin on exactly the old picture and finish on exactly the new one.
+    void transitionsStartAndEndCleanly_data() { transitions_data(); }
+    void transitionsStartAndEndCleanly()
+    {
+        QFETCH(int, type);
+        QImage a(320, 180, QImage::Format_RGB32), b(320, 180, QImage::Format_RGB32);
+        for (int y = 0; y < 180; ++y)
+            for (int x = 0; x < 320; ++x) {
+                a.setPixel(x, y, qRgb(x * 255 / 319, y * 255 / 179, (x / 20 + y / 20) % 2 * 200));
+                b.setPixel(x, y, qRgb((x / 30) % 2 * 220, 255 - x * 255 / 319, y * 255 / 179));
+            }
+        const auto difference = [](const QImage& u, const QImage& v) {
+            double sum = 0;
+            for (int y = 0; y < 180; ++y)
+                for (int x = 0; x < 320; ++x) {
+                    const QRgb p = u.pixel(x, y), q = v.pixel(x, y);
+                    sum += std::abs(qRed(p) - qRed(q)) + std::abs(qGreen(p) - qGreen(q)) + std::abs(qBlue(p) - qBlue(q));
+                }
+            return sum / (320 * 180 * 3);
+        };
+        const auto t = TransitionType(type);
+        QVERIFY2(difference(m_compositor->transitionFrame(t, 0, a, b), a) < 0.5, "start");
+        QVERIFY2(difference(m_compositor->transitionFrame(t, 1, a, b), b) < 0.5, "end");
+        const QImage mid = m_compositor->transitionFrame(t, 0.5, a, b);
+        QVERIFY(difference(mid, a) > 5 && difference(mid, b) > 5);
+    }
+
+    void textIsDrawnWhereTheLayoutSays()
+    {
+        Project p = Project::create();
+        Clip t = ops::makeTextClip(p, {.text = "HHHH", .size = 200, .color = QColor(255, 220, 0), .shadow = false}, 0.2);
+        const auto id = ops::addClipAt(p, t, 0);
+        const QImage img = render(p, 0);
+        const auto& c = *p.clip(id);
+        const QSizeF s = contentSize(p, c, {640, 360});
+        const QRectF box = clipTransform(c, {640, 360}).mapRect(QRectF(-s.width() / 2, -s.height() / 2, s.width(), s.height()));
+        int inside = 0, outside = 0;
+        for (int y = 0; y < 360; ++y)
+            for (int x = 0; x < 640; ++x)
+                if (qRed(img.pixel(x, y)) > 200) (box.contains(x, y) ? inside : outside)++;
+        QVERIFY(inside > 500);
+        QCOMPARE(outside, 0);
+    }
+
+    void missingMediaIsVisibleNotFatal()
+    {
+        Project p = Project::create();
+        auto a = import(p, "red.mp4");
+        ops::addClipAt(p, ops::makeAssetClip(p, a), 0);
+        p.assets[0].missing = true;
+        QVERIFY(render(p, 0) != render(p, 100 * kSecond));
+    }
+
+    void mixerVolumesFadesAndMute()
+    {
+        Project p = Project::create();
+        const auto id = ops::addClipAt(p, ops::makeAssetClip(p, import(p, "tone.wav")), 0);
+        AudioMixer m;
+        const auto peak = [&](TimeUs t) {
+            std::vector<float> buf(4800 * 2);
+            m.mix(p, timeToSample(t), 4800, buf.data());
+            return *std::max_element(buf.begin(), buf.end());
+        };
+        QVERIFY(std::abs(peak(kSecond) - 0.125) < 0.01);
+        p.clip(id)->volume = 2;
+        QVERIFY(std::abs(peak(kSecond) - 0.25) < 0.01);
+        p.clip(id)->fadeIn = 2 * kSecond;
+        QVERIFY(std::abs(peak(kSecond) - 0.25 * 0.55) < 0.02);
+        p.tracks[1].muted = true;
+        QCOMPARE(peak(3 * kSecond), 0.0f);
+    }
+
+    void playbackAdvancesAtRealTime()
+    {
+        Project p = Project::create();
+        ops::addClipAt(p, ops::makeAssetClip(p, import(p, "pattern_1080p.mp4")), 0);
+        QWindow w;
+        w.setSurfaceType(QSurface::RasterSurface);
+        w.resize(640, 360);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        PlaybackEngine e;
+        QSignalSpy fatal(&e, &PlaybackEngine::fatalError);
+        e.setVolume(0);
+        e.setProject(std::make_shared<Project>(p));
+        e.attach(reinterpret_cast<HWND__*>(w.winId()), QSize(640, 360));
+        e.seek(kSecond);
+        QTest::qWait(300);
+        QCOMPARE(e.position(), kSecond);
+        e.play();
+        QTRY_VERIFY_WITH_TIMEOUT(e.position() > kSecond + 200000, 3000); // running
+        const TimeUs p0 = e.position();
+        QElapsedTimer clock;
+        clock.start();
+        QTest::qWait(1500);
+        const double ratio = double(e.position() - p0) / double(clock.nsecsElapsed() / 1000);
+        QVERIFY2(std::abs(ratio - 1) < 0.05, qPrintable(QString::number(ratio)));
+        e.pause();
+        const TimeUs paused = e.position();
+        QTest::qWait(100);
+        QCOMPARE(e.position(), paused);
+        QCOMPARE(roundToFrame(paused, p.fps), paused);
+        e.seek(p.duration() - kSecond / 2);
+        e.play();
+        QTRY_VERIFY_WITH_TIMEOUT(!e.isPlaying(), 3000); // stops by itself at the end
+        QCOMPARE(e.position(), p.duration());
+        QCOMPARE(fatal.size(), 0);
+        e.shutdown();
+    }
+};
+
+QTEST_MAIN(TestEngine)
+#include "test_engine.moc"

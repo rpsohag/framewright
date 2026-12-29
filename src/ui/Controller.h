@@ -1,0 +1,100 @@
+#pragma once
+
+#include "core/Autosave.h"
+#include "core/EditorSession.h"
+#include "core/LibraryStore.h"
+#include "media/MediaService.h"
+#include "preview/PlaybackEngine.h"
+#include "timeline/EditOps.h"
+
+#include <QAction>
+#include <QHash>
+#include <QObject>
+#include <memory>
+#include <optional>
+
+namespace fw {
+
+struct TextPreset {
+    QString name;
+    TextStyle style;
+    double posY;
+};
+
+namespace mime {
+inline const QString kAsset = QStringLiteral("application/x-framewright-asset");           // ids, newline separated
+inline const QString kText = QStringLiteral("application/x-framewright-text");             // preset index
+inline const QString kTransition = QStringLiteral("application/x-framewright-transition"); // TransitionType as int
+} // namespace mime
+
+/// Ties the document, media, playback and commands together for the widgets. Widgets talk to this, not to each other.
+class Controller : public QObject {
+    Q_OBJECT
+public:
+    enum class Level { Info, Warning, Error };
+    /// Where dropped files should land once they are imported.
+    struct Placement {
+        QString trackId; ///< empty: a new track
+        TimeUs start = 0;
+        bool automatic = false; ///< use the normal "add at playhead" rules instead
+    };
+
+    explicit Controller(QObject* parent = nullptr);
+    ~Controller() override;
+
+    // Order matters: later members use earlier ones and are destroyed first.
+    std::shared_ptr<LibraryStore> library;
+    EditorSession session;
+    MediaService media;
+    PlaybackEngine engine;
+    Autosave autosave;
+
+    struct {
+        QAction *undo, *redo, *cut, *copy, *paste, *duplicate, *selectAll, *deselect;
+        QAction *split, *trimLeft, *trimRight, *remove, *rippleDelete, *detachAudio, *snap;
+        QAction *addText, *addVideoTrack, *addAudioTrack;
+        QAction *playPause, *previousFrame, *nextFrame, *back, *forward, *toStart, *toEnd;
+        QAction *zoomIn, *zoomOut, *zoomFit; ///< connected by the timeline
+    } actions{};
+
+    void importFiles(const QStringList& paths, const std::optional<Placement>& placement = std::nullopt);
+    /// Expands folders and drops files that are clearly not media.
+    [[nodiscard]] static QStringList mediaFiles(const QStringList& paths);
+
+    void addAssetsToTimeline(const QStringList& assetIds);
+    void placeAsset(const QString& assetId, const Placement& where);
+    void removeAssets(const QStringList& assetIds);
+    void relink(const QString& assetId, const QString& path);
+    void refreshMissing();
+
+    [[nodiscard]] static const QList<TextPreset>& textPresets();
+    void addTextClip(int preset, const std::optional<Placement>& where = std::nullopt);
+    /// Applies to the selected clips; explains itself if that is not possible.
+    /// Changes the selected transition, or adds one at a cut picked from the selection and the playhead.
+    void applyTransition(TransitionType type);
+    /// Adds one at a given time on a track.
+    void placeTransition(TransitionType type, int trackIndex, TimeUs start);
+    void setTransitionType(const QString& id, TransitionType type);
+
+    /// The one selected clip, or null.
+    [[nodiscard]] const Clip* selectedClip() const;
+    [[nodiscard]] TimeUs playhead() const { return engine.position(); }
+    [[nodiscard]] bool snapping() const { return actions.snap->isChecked(); }
+
+signals:
+    void notify(fw::Controller::Level level, const QString& message);
+    void editTextRequested();
+
+private:
+    void createActions();
+    void updateActions();
+    void onImported(const MediaAsset& asset);
+    QString insertAsset(Project& p, const MediaAsset& a, const Placement& where) const;
+
+    std::vector<ops::CopiedClip> m_clipboard;
+    QHash<QString, Placement> m_placements; ///< by cleaned path
+    QHash<QString, QString> m_relinks;      ///< cleaned path -> asset id waiting for it
+    QStringList m_importErrors;
+};
+
+} // namespace fw

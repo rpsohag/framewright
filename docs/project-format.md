@@ -1,0 +1,62 @@
+# Project file format (`.fwproj`), version 2
+
+UTF-8 JSON. Written atomically: a failed save never damages the existing file. Media is referenced, never embedded or
+changed. All times are integer **microseconds**.
+
+```jsonc
+{
+  "format": "framewright-project",
+  "formatVersion": 2,
+  "id": "…", "name": "Holiday",
+  "canvas": { "width": 1920, "height": 1080, "fpsNum": 30000, "fpsDen": 1001 },
+  "assets": [{
+    "id": "…", "path": "D:/Clips/beach.mp4",
+    "relativePath": "../Clips/beach.mp4",      // tried when `path` is gone; absent across drives
+    "name": "beach.mp4", "kind": "video",       // video | audio | image
+    "duration": 6000000, "width": 1920, "height": 1080, "fps": 29.97, "hasAudio": true,
+    "videoCodec": "h264", "audioCodec": "aac", "sampleRate": 48000, "channels": 2,
+    "fileSize": 123456, "modified": 1700000000000   // ms since 1970
+  }],
+  "tracks": [{                                  // video tracks first, topmost first; then audio tracks
+    "id": "…", "kind": "video", "muted": false, "hidden": false, "locked": false,
+    "clips": [{
+      "id": "…", "type": "media", "assetId": "…",
+      "start": 0, "duration": 4000000, "sourceIn": 500000,
+      "transform": { "x": 0, "y": 0, "scale": 1, "rotation": 0, "opacity": 1 },  // x, y: fraction of the canvas from its centre
+      "adjust": { "brightness": 0, "contrast": 0, "saturation": 0 },             // -1 to 1
+      "audio": { "volume": 1, "muted": false, "fadeIn": 0, "fadeOut": 0 },        // volume 0 to 2
+      "transitions": [{                                                             // optional
+        "id": "…", "type": "dissolve",
+        "offset": -250000, "duration": 500000                                       // from the clip's start; may be negative
+      }]
+    }]
+  }]
+}
+```
+
+Transition types: `dissolve`, `fadeBlack`, `fadeWhite`, `flash`, `blur`, `pushLeft`, `pushRight`, `pushUp`, `pushDown`,
+`cover`, `reveal`, `zoom`, `whipPan`, `spin`, `wipeLeft`, `wipeRight`, `wipeUp`, `wipeDown`, `wipeDiagonal`, `clock`,
+`split`, `blinds`, `iris`, `diamond`, `checker`, `glitch`, `pixelate`, `ripple`. An unknown type is read as no transition.
+
+Transitions may lie anywhere over the clips of a video track, but not over each other. One that touches a cut is stored
+with the clip after the cut and has an `offset` of 0 or less; it blends the clip before the cut into the clip after it.
+Any other is stored with the clip it lies in. If it reaches the end of a clip that nothing follows, it blends to nothing.
+
+Clips with `"type": "text"` have a `text` object instead of `assetId`, `sourceIn`, `adjust` and `audio`:
+`content`, `family`, `size` (pixels on a canvas whose shorter side is 1080), `color` and `backgroundColor` (`#AARRGGBB`), `bold`,
+`italic`, `align` (`left`, `center`, `right`), `shadow`, `background`.
+
+## Versions
+
+- **2**: `transitions` as described above.
+- **1**: a clip could have one `"transition": {"type", "duration"}`, always at its start. Still read.
+
+## Rules for readers
+
+- A file with a higher `formatVersion` is refused with a message asking to update the program.
+- Unknown keys are ignored; missing keys get defaults; numbers are clamped to their valid range.
+- Clips on one track must not overlap. Overlapping or empty clips are dropped, and the drop is logged.
+- An asset whose file is missing stays in the project and is marked offline until it is found or relinked.
+
+When changing the format incompatibly, raise `kFormatVersion` in `src/core/ProjectFile.h` and add a migration step in
+`ProjectFile::fromJson`.

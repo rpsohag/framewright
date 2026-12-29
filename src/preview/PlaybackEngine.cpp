@@ -1,0 +1,401 @@
+#include "preview/PlaybackEngine.h"
+
+#include "core/Log.h"
+#include "preview/AudioOutput.h"
+#include "render/AudioMixer.h"
+#include "render/ClipLayout.h"
+#include "render/Compositor.h"
+
+#include <algorithm>
+#include <vector>
+
+#include <windows.h>
+
+namespace fw {
+namespace {
+
+std::int64_t ticks()
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
+
+TimeUs ticksToUs(std::int64_t d)
+{
+    static const double frequency = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return double(f.QuadPart);
+    }();
+    return TimeUs(double(d) * 1e6 / frequency);
+}
+
+const QColor kSurround(0x12, 0x13, 0x16);
+const QColor kHighlightColor(0xff, 0x7a, 0x47);
+
+} // namespace
+
+PlaybackEngine::PlaybackEngine(QObject* parent) : QObject(parent), m_project(std::make_shared<Project>())
+{
+    m_timer.setTimerType(Qt::PreciseTimer);
+    m_timer.setInterval(16);
+    connect(&m_timer, &QTimer::timeout, this, &PlaybackEngine::poll);
+}
+
+PlaybackEngine::~PlaybackEngine() { shutdown(); }
+
+void PlaybackEngine::attach(HWND__* window, QSize size)
+{
+    shutdown();
+    m_quit = false;
+    m_window = window;
+    m_size = size;
+    m_contentDirty = m_presentDirty = true;
+    m_render = std::thread([this] { renderThread(); });
+    m_audio = std::thread([this] { audioThread(); });
+}
+
+void PlaybackEngine::shutdown()
+{
+    {
+        const std::lock_guard lock(m_mutex);
+        m_quit = true;
+        m_playing = false;
+    }
+    m_wake.notify_all();
+    if (m_render.joinable()) m_render.join();
+    if (m_audio.joinable()) m_audio.join();
+    m_timer.stop();
+}
+
+void PlaybackEngine::resize(QSize size)
+{
+    {
+        const std::lock_guard lock(m_mutex);
+        if (m_size == size) return;
+        m_size = size;
+        m_presentDirty = true;
+    }
+    m_wake.notify_all();
+}
+
+void PlaybackEngine::setProject(std::shared_ptr<const Project> project)
+{
+    {
+        const std::lock_guard lock(m_mutex);
+        m_project = std::move(project);
+        m_contentDirty = true;
+    }
+    m_wake.notify_all();
+}
+
+void PlaybackEngine::setHighlight(const QString& clipId)
+{
+    {
+        const std::lock_guard lock(m_mutex);
+        if (m_highlight == clipId) return;
+        m_highlight = clipId;
+        m_presentDirty = true;
+    }
+    m_wake.notify_all();
+}
+
+TimeUs PlaybackEngine::clockNow() const { return m_clockBase + (m_clockTicks ? ticksToUs(ticks() - m_clockTicks) : 0); }
+
+TimeUs PlaybackEngine::position() const
+{
+    const std::lock_guard lock(m_mutex);
+    return m_playing ? std::clamp<TimeUs>(clockNow(), 0, m_project->duration()) : m_seekPos;
+}
+
+void PlaybackEngine::play()
+{
+    {
+        const std::lock_guard lock(m_mutex);
+        if (m_playing || m_quit || m_project->isEmpty()) return;
+        if (m_seekPos >= m_project->duration() - frameDuration(m_project->fps)) m_seekPos = 0;
+        m_clockBase = m_seekPos;
+        m_clockTicks = 0; // the audio thread starts the clock once sound is flowing
+        ++m_playGeneration;
+        m_playing = true;
+    }
+    m_wake.notify_all();
+    m_timer.start();
+    emit playingChanged(true);
+}
+
+void PlaybackEngine::pause()
+{
+    TimeUs pos = 0;
+    {
+        const std::lock_guard lock(m_mutex);
+        if (!m_playing) return;
+        const TimeUs end = m_project->duration();
+        pos = std::min(clockNow(), end);
+        if (pos < end) pos = frameToTime(frameAt(pos, m_project->fps), m_project->fps);
+        m_seekPos = pos;
+        m_playing = false;
+        m_contentDirty = true;
+    }
+    m_wake.notify_all();
+    m_timer.stop();
+    m_lastEmitted = pos;
+    emit positionChanged(pos);
+    emit playingChanged(false);
+}
+
+void PlaybackEngine::seek(TimeUs t)
+{
+    {
+        const std::lock_guard lock(m_mutex);
+        t = std::max<TimeUs>(0, roundToFrame(t, m_project->fps));
+        m_seekPos = t;
+        m_contentDirty = true;
+        if (m_playing) {
+            m_clockBase = std::min(t, m_project->duration());
+            m_clockTicks = 0;
+            ++m_playGeneration;
+        }
+    }
+    m_wake.notify_all();
+    if (t != m_lastEmitted) {
+        m_lastEmitted = t;
+        emit positionChanged(t);
+    }
+}
+
+void PlaybackEngine::poll()
+{
+    if (!m_playing) return;
+    const TimeUs t = position();
+    TimeUs end = 0;
+    {
+        const std::lock_guard lock(m_mutex);
+        end = m_project->duration();
+    }
+    if (t >= end) {
+        pause();
+        return;
+    }
+    if (t != m_lastEmitted) {
+        m_lastEmitted = t;
+        emit positionChanged(t);
+    }
+}
+
+QRectF PlaybackEngine::pictureRect(QSizeF view, const Project& p)
+{
+    const double margin = std::min({view.width(), view.height(), 24.0 * 40}) / 40.0;
+    const QSizeF box(std::max(1.0, view.width() - 2 * margin), std::max(1.0, view.height() - 2 * margin));
+    const QSizeF s = QSizeF(p.width, p.height).scaled(box, Qt::KeepAspectRatio);
+    return {QPointF((view.width() - s.width()) / 2, (view.height() - s.height()) / 2), s};
+}
+
+void PlaybackEngine::renderThread()
+{
+    SetThreadDescription(GetCurrentThread(), L"fw-render");
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    for (int attempt = 0; renderSession(); ++attempt) {
+        if (attempt >= 5) {
+            emit fatalError(QStringLiteral("The graphics device keeps resetting, so the preview was stopped. Restart Framewright; if it happens again, update the graphics driver."));
+            break;
+        }
+        qCWarning(lcRender) << "Graphics device lost; rebuilding the preview";
+        Sleep(300);
+    }
+    CoUninitialize();
+}
+
+bool PlaybackEngine::renderSession()
+{
+    QString error;
+    auto compositor = Compositor::create(D3DDevice::create(&error), &error);
+    if (!compositor || !compositor->device()) {
+        emit fatalError(error);
+        return false;
+    }
+    const auto d3d = compositor->device();
+    if (d3d.software) emit warning(QStringLiteral("No compatible GPU was found. The preview runs on the CPU and may be slow."));
+
+    ComPtr<IDXGIDevice1> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIFactory2> factory;
+    ComPtr<IDXGISwapChain1> swap;
+    HRESULT hr = d3d.device.As(&dxgi);
+    if (SUCCEEDED(hr)) hr = dxgi->GetAdapter(&adapter);
+    if (SUCCEEDED(hr)) hr = adapter->GetParent(IID_PPV_ARGS(&factory));
+    QSize swapSize;
+    if (SUCCEEDED(hr)) {
+        const std::lock_guard lock(m_mutex);
+        swapSize = m_size.expandedTo({8, 8});
+        DXGI_SWAP_CHAIN_DESC1 sd{};
+        sd.Width = UINT(swapSize.width());
+        sd.Height = UINT(swapSize.height());
+        sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        sd.SampleDesc.Count = 1;
+        sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        sd.BufferCount = 2;
+        sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        sd.Scaling = DXGI_SCALING_NONE;
+        hr = factory->CreateSwapChainForHwnd(d3d.device.Get(), m_window, &sd, nullptr, nullptr, &swap);
+        if (SUCCEEDED(hr)) factory->MakeWindowAssociation(m_window, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
+    }
+    if (FAILED(hr)) {
+        qCCritical(lcRender) << "Swap chain creation failed" << hresultString(hr);
+        emit fatalError(QStringLiteral("The preview window could not be connected to the graphics device (%1).").arg(hresultString(hr)));
+        return false;
+    }
+    dxgi->SetMaximumFrameLatency(1);
+
+    RenderTarget canvas;
+    ComPtr<ID3D11RenderTargetView> backBuffer;
+    std::int64_t shownFrame = -1;
+    for (;;) {
+        std::shared_ptr<const Project> project;
+        QString highlight;
+        QSize size;
+        TimeUs t = 0;
+        bool playing = false, content = false, present = false;
+        {
+            std::unique_lock lock(m_mutex);
+            m_wake.wait(lock, [&] { return m_quit || m_playing || m_contentDirty || m_presentDirty; });
+            if (m_quit) return false;
+            project = m_project;
+            highlight = m_highlight;
+            size = m_size.expandedTo({8, 8});
+            playing = m_playing;
+            t = playing ? clockNow() : m_seekPos;
+            content = std::exchange(m_contentDirty, false);
+            present = std::exchange(m_presentDirty, false);
+        }
+        // Past the end, hold the last frame rather than flash black.
+        const TimeUs end = project->duration();
+        t = std::clamp<TimeUs>(t, 0, std::max<TimeUs>(0, end - frameDuration(project->fps)));
+        const auto frame = frameAt(t, project->fps);
+        if (!content && !present && frame == shownFrame) {
+            if (playing) Sleep(1);
+            continue;
+        }
+        if (content || frame != shownFrame) {
+            // Composite at project size, but no more than 1080p: previewing 4K projects at full size wastes the GPU.
+            const double scale = std::min(1.0, 1080.0 / std::min(project->width, project->height));
+            const int w = std::max(2, int(std::lround(project->width * scale))), h = std::max(2, int(std::lround(project->height * scale)));
+            if (!canvas || canvas.width != w || canvas.height != h) canvas = RenderTarget::create(d3d.device.Get(), w, h, DXGI_FORMAT_B8G8R8A8_UNORM, true);
+            if (!canvas) return true;
+            compositor->render(*project, frameToTime(frame, project->fps), canvas);
+            d3d.context->GenerateMips(canvas.srv.Get());
+            if (playing) compositor->prefetch(*project, t);
+            shownFrame = frame;
+            for (const auto& e : compositor->takeErrors()) emit warning(e);
+        }
+
+        if (size != swapSize || !backBuffer) {
+            backBuffer.Reset();
+            d3d.context->ClearState();
+            if (size != swapSize) {
+                hr = swap->ResizeBuffers(0, UINT(size.width()), UINT(size.height()), DXGI_FORMAT_UNKNOWN, 0);
+                if (FAILED(hr)) return true;
+                swapSize = size;
+            }
+            ComPtr<ID3D11Texture2D> tex;
+            hr = swap->GetBuffer(0, IID_PPV_ARGS(&tex));
+            if (SUCCEEDED(hr)) hr = d3d.device->CreateRenderTargetView(tex.Get(), nullptr, &backBuffer);
+            if (FAILED(hr)) return true;
+        }
+        const QRectF picture = pictureRect(size, *project);
+        compositor->blit(canvas, backBuffer.Get(), size.width(), size.height(), picture, kSurround);
+        if (const auto* c = playing || highlight.isEmpty() ? nullptr : project->clip(highlight); c && t >= c->start && t < c->end()) {
+            const QSizeF s = contentSize(*project, *c, picture.size());
+            const QPolygonF quad = clipTransform(*c, picture.size()).map(QPolygonF(QList<QPointF>{
+                {-s.width() / 2, -s.height() / 2}, {s.width() / 2, -s.height() / 2}, {s.width() / 2, s.height() / 2}, {-s.width() / 2, s.height() / 2}}));
+            compositor->drawOutline(backBuffer.Get(), size.width(), size.height(), quad.translated(picture.topLeft()), kHighlightColor,
+                                    std::max(1.5, size.height() / 400.0), true);
+        }
+        hr = swap->Present(1, 0);
+        if (FAILED(hr)) {
+            qCWarning(lcRender) << "Present failed" << hresultString(hr) << "reason" << hresultString(d3d.device->GetDeviceRemovedReason());
+            return true;
+        }
+    }
+}
+
+void PlaybackEngine::audioThread()
+{
+    SetThreadDescription(GetCurrentThread(), L"fw-audio");
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        std::unique_ptr<AudioOutput> output;
+        AudioMixer mixer;
+        std::vector<float> block;
+        quint64 generation = 0;
+        bool warned = false;
+        for (;;) {
+            TimeUs start = 0;
+            {
+                std::unique_lock lock(m_mutex);
+                m_wake.wait(lock, [&] { return m_quit || (m_playing && m_playGeneration != generation); });
+                if (m_quit) break;
+                generation = m_playGeneration;
+                start = m_clockBase;
+            }
+            if (!output) {
+                QString error;
+                output = AudioOutput::open(&error);
+                if (!output && !std::exchange(warned, true)) emit warning(error);
+            }
+            const auto current = [&] { return !m_quit && m_playing && m_playGeneration == generation; }; // m_mutex held
+            std::int64_t sample = timeToSample(start);
+            const auto feed = [&] {
+                std::shared_ptr<const Project> project;
+                {
+                    const std::lock_guard lock(m_mutex);
+                    project = m_project;
+                }
+                const int room = output->writable();
+                if (room < 0) return false;
+                if (room == 0) return true;
+                block.resize(std::size_t(room) * kAudioChannels);
+                mixer.mix(*project, sample, room, block.data());
+                const float gain = m_muted ? 0.0f : m_volume.load();
+                for (float& s : block) s *= gain;
+                sample += room;
+                const bool ok = output->write(block.data(), room);
+                mixer.prefetch(*project, sample);
+                return ok;
+            };
+            bool alive = output && feed() && output->start();
+            {
+                const std::lock_guard lock(m_mutex);
+                if (current()) m_clockTicks = ticks();
+            }
+            for (;;) {
+                if (alive) {
+                    output->wait(50);
+                    alive = feed();
+                    const double played = alive ? output->playedSeconds() : 0;
+                    const std::lock_guard lock(m_mutex);
+                    if (!current()) break;
+                    if (alive && played > 0) {
+                        m_clockBase = start + TimeUs(played * 1e6);
+                        m_clockTicks = ticks();
+                    }
+                } else {
+                    // No device: the clock free-runs. If the device just vanished, a new one is tried on the next play or seek.
+                    if (output) {
+                        qCWarning(lcPlayback) << "Audio device lost during playback";
+                        output.reset();
+                    }
+                    std::unique_lock lock(m_mutex);
+                    m_wake.wait_for(lock, std::chrono::milliseconds(100));
+                    if (!current()) break;
+                }
+            }
+            if (output) output->stop();
+        }
+    }
+    CoUninitialize();
+}
+
+} // namespace fw

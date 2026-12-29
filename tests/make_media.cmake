@@ -1,0 +1,28 @@
+file(MAKE_DIRECTORY "${OUT}")
+function(make name)
+    if(EXISTS "${OUT}/${name}")
+        return()
+    endif()
+    execute_process(COMMAND "${FFMPEG}" -hide_banner -loglevel error -y ${ARGN} "${OUT}/${name}" RESULT_VARIABLE rc ERROR_VARIABLE err)
+    if(rc)
+        file(REMOVE "${OUT}/${name}")
+        message(FATAL_ERROR "Could not create ${name}: ${err}")
+    endif()
+endfunction()
+set(h264 -c:v libopenh264 -b:v 4M -g 30 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv)
+
+# Each frame is identifiable: left half is 20 + 7 * (n mod 30), right half 20 + 60 * floor(n / 30).
+make("counter.mp4" -f lavfi -i "color=black:s=320x180:r=30:d=3,format=yuv420p,geq=lum='if(lt(X,W/2),20+7*mod(N,30),20+60*floor(N/30))':cb=128:cr=128" -f lavfi -i "sine=440:r=48000:d=3"
+    ${h264} -c:a aac -shortest)
+make("red.mp4" -f lavfi -i "color=0xE02020:s=1280x720:r=30:d=4,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p" ${h264})
+make("blue_1000hz.mp4" -f lavfi -i "color=0x2040E0:s=1280x720:r=30:d=4,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p" -f lavfi
+    -i "sine=1000:r=44100:d=4" ${h264} -c:a aac)
+make("pattern_1080p.mp4" -f lavfi -i "testsrc2=s=1920x1080:r=30:d=6" -f lavfi -i "sine=330:r=48000:d=6" ${h264} -b:v 12M -c:a aac)
+make("vp9.webm" -f lavfi -i "testsrc2=s=640x360:r=25:d=2" -c:v libvpx-vp9 -b:v 500k -deadline realtime -cpu-used 8)
+make("rotated.mp4" -display_rotation 90 -i "${OUT}/red.mp4" -c copy)
+make("tone.wav" -f lavfi -i "sine=440:r=44100:d=5" -ac 1)
+make("tone.mp3" -f lavfi -i "sine=440:r=44100:d=3" -b:a 128k)
+make("green.png" -f lavfi -i "color=0x20C040:s=400x300" -frames:v 1)
+make("alpha.png" -f lavfi -i "color=0xFFFFFF@0.5:s=64x64,format=rgba" -frames:v 1)
+file(WRITE "${OUT}/broken.mp4" "this is not a video file at all, just text pretending to be one")
+file(WRITE "${OUT}/empty.mp4" "")

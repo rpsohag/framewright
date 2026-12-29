@@ -1,0 +1,123 @@
+# Framewright
+
+A video editor for Windows with a media bin, live preview, multitrack timeline and MP4 export.
+Written in C++20 with Qt 6 Widgets, FFmpeg and Direct3D 11. Everything stays on your computer.
+
+## Build and run
+
+You need:
+
+- Windows 10 version 1809 or newer, or Windows 11, 64-bit, with a Direct3D 11 graphics card
+- **Visual Studio 2022 (17.8 or newer) or Visual Studio 2026** with the **Desktop development with C++** workload, including
+  - MSVC x64/x86 build tools
+  - Windows 10 or 11 SDK, 10.0.22621 or newer
+  - C++ CMake tools for Windows (this brings CMake and Ninja)
+- About 3 GB of disk space, and an internet connection for the first build
+
+Developed and tested with Visual Studio 2026 (18.3, MSVC 14.50), Windows SDK 10.0.26100 on Windows 11. Other versions in
+the list should work but have not been tried.
+
+In any PowerShell window, in this folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Run
+```
+
+The first run downloads Qt and FFmpeg into `third_party\` (about 125 MB; nothing is installed system-wide), then builds
+and starts the program. Afterwards it is `build\release\bin\Framewright.exe`.
+
+| Command | What it does |
+|---|---|
+| `scripts\build.ps1` | Build |
+| `scripts\build.ps1 -Test` | Build and run all tests |
+| `scripts\build.ps1 -Preset debug` | Build without optimisation, in `build\debug` |
+| `scripts\build.ps1 -Preset asan` | Build with AddressSanitizer |
+| `scripts\setup-deps.ps1 -Force` | Download Qt and FFmpeg again |
+| `scripts\package.ps1` | Make a zip in `dist\` that runs on other computers |
+
+To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Visual Studio, which reads
+`CMakePresets.json`. From a *x64 Native Tools* prompt, `cmake --preset release` and `cmake --build --preset release` work too.
+
+## Using it
+
+1. Drop files on the window or press **Import** (Ctrl+I).
+2. Double-click media to add it to the end of the timeline, or drag it to the place you want. Dropping it above or below
+   all tracks makes a new track.
+3. Drag clips to move them and drag their edges to trim. Drag the picture in the preview to reposition it, and its
+   corners to resize it.
+4. Drag a transition to a cut, or click one to add it at the cut nearest the playhead. Transitions sit in their own row
+   above the clips. Drag a block to any time over the clips and drag its edges to change its length. It snaps to cuts and
+   the playhead; hold Alt to place it freely. Over a cut it blends the two clips, inside a clip it plays as an effect, and
+   at the end of the last clip it leads out to black. Fades and wipes need two different pictures, so inside a clip use
+   kinds such as Glitch, Flash, Blur or Spin.
+5. Press **Export** (Ctrl+E).
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| Space or K | Play or pause | S or Ctrl+B | Split at the playhead |
+| Left, Right | One frame back or forward | Q, W | Trim start or end to the playhead |
+| Shift+Left, Shift+Right | One second back or forward | Delete | Delete |
+| Home, End | Go to start or end | Shift+Delete | Delete and close the gap |
+| T | Add text | N | Snapping on or off (hold Alt to ignore it) |
+| Ctrl+wheel | Zoom the timeline | Shift+wheel | Scroll the timeline |
+
+F1 shows the list in the program. Projects are backed up automatically while you work. After a crash, Framewright offers
+to restore them on the next start.
+
+## Limits
+
+- **Not available:** clip speed changes, keyframe animation, audio effects, subtitle import, nested sequences, and
+  recording. The program does not show buttons for them.
+- Export is H.264 video with AAC audio in MP4, 8-bit standard dynamic range. HDR footage is converted with a simple tone
+  curve that has not been checked against reference footage.
+- Automatic export tries the encoders of NVIDIA, Intel and AMD graphics cards, then Media Foundation, then software. Only
+  Intel and software have been tested on real hardware.
+- There is no proxy media. Several layers of 4K video may drop frames in the preview; exports are not affected.
+- The program is not code-signed, so Windows SmartScreen may warn when you run it on another computer.
+
+## Where data is kept
+
+| What | Where |
+|---|---|
+| Projects | Where you save them, as `.fwproj` ([format](docs/project-format.md)) |
+| Logs, backups, thumbnail and metadata database | `%LOCALAPPDATA%\Framewright` (Help > Open log folder) |
+| Window layout and preferences | `HKEY_CURRENT_USER\Software\Framewright` |
+
+Your media files are never changed.
+
+## Code layout
+
+| Folder | Contents | Depends on |
+|---|---|---|
+| `src/core` | Project model, file format, undo history, autosave, SQLite library, logging | Qt Core, SQL |
+| `src/timeline` | Edit operations as plain functions on the model: move, trim, split, snap | core |
+| `src/media` | The only code that calls FFmpeg for reading: probing, decoding, thumbnails, waveforms, plus the background import service | FFmpeg |
+| `src/render` | Direct3D 11 compositor, text, transitions, audio mixer. Shared by preview and export, so they match | media |
+| `src/preview` | Playback clock and thread, WASAPI sound | render |
+| `src/export` | Encoding on a background thread | render, FFmpeg |
+| `src/ui` | Windows, panels and the timeline view | everything above |
+| `tests` | Unit, rendering, export and UI tests | |
+
+Every edit makes a new version of the project value. Undo keeps earlier versions, and playback and export read an
+unchanging snapshot, so they never wait for the interface. Probing, thumbnails, playback and export all run off the UI
+thread.
+
+The tests create their own media with FFmpeg, need a graphics card, and briefly open windows.
+
+## FFmpeg and Qt: how they get here, and licences
+
+`scripts/setup-deps.ps1` downloads official Qt 6.8.3 binaries (checked against hashes from download.qt.io) and the
+**LGPL shared** build of FFmpeg 8.1 from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) (checked against its
+published SHA-256). The build copies the DLLs next to the program. The FFmpeg download is the newest 8.1 build at that
+moment; for reproducible releases, keep a copy of the zip you shipped.
+
+If you distribute Framewright:
+
+- Qt and FFmpeg are used under **LGPL version 3**. Keep them as separate DLLs that users can replace, include the licence
+  texts and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) (`package.ps1` does this), and make the exact Qt and FFmpeg
+  source code you shipped available.
+- Do not swap in a GPL build of FFmpeg (one with x264 or x265) unless you release Framewright under the GPL too.
+- **H.264 and AAC are covered by patents** in some countries. The LGPL gives no patent licence, and Cisco's paid-up
+  OpenH264 licence only covers the binary downloaded from Cisco, not the copy inside this FFmpeg build. Get advice before
+  distributing commercially.
+- Framewright's own code has no licence yet. Choose one before publishing it.

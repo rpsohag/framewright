@@ -1,0 +1,414 @@
+#include "ui/Controller.h"
+
+#include "core/Log.h"
+#include "core/ProjectFile.h"
+#include "media/MediaProbe.h"
+#include "ui/Theme.h"
+
+#include <QDir>
+#include <QDirIterator>
+#include <QFileInfo>
+
+namespace fw {
+
+Controller::Controller(QObject* parent)
+    : QObject(parent), library(std::make_shared<LibraryStore>()), media(library), autosave(&session)
+{
+    createActions();
+    connect(&session, &EditorSession::projectChanged, this, [this] { engine.setProject(session.snapshot()); });
+    connect(&session, &EditorSession::projectChanged, this, &Controller::updateActions);
+    connect(&session, &EditorSession::historyChanged, this, &Controller::updateActions);
+    connect(&session, &EditorSession::selectionChanged, this, &Controller::updateActions);
+    connect(&session, &EditorSession::selectionChanged, this, [this] {
+        const auto* c = selectedClip();
+        engine.setHighlight(c && clipHasVideo(session.project(), *c) ? c->id : QString());
+    });
+    connect(&media, &MediaService::imported, this, &Controller::onImported);
+    connect(&media, &MediaService::importFailed, this, [this](const QString& path, const QString& message) {
+        const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+        m_placements.remove(clean);
+        m_relinks.remove(clean);
+        m_importErrors.append(QStringLiteral("<b>%1</b>: %2").arg(QFileInfo(path).fileName().toHtmlEscaped(), message.toHtmlEscaped()));
+    });
+    connect(&media, &MediaService::importsFinished, this, [this] {
+        if (m_importErrors.isEmpty()) return;
+        const auto errors = std::exchange(m_importErrors, {});
+        QString text = errors.mid(0, 4).join(QStringLiteral("<br>"));
+        if (errors.size() > 4) text += QStringLiteral("<br>…and %1 more. Details are in the log (Help menu).").arg(errors.size() - 4);
+        emit notify(Level::Error, text);
+    });
+    connect(&engine, &PlaybackEngine::warning, this, [this](const QString& m) { emit notify(Level::Warning, m.toHtmlEscaped()); });
+    connect(&engine, &PlaybackEngine::fatalError, this, [this](const QString& m) { emit notify(Level::Error, m.toHtmlEscaped()); });
+    connect(&engine, &PlaybackEngine::playingChanged, this, [this](bool playing) {
+        actions.playPause->setIcon(theme::icon(playing ? "pause" : "play"));
+        actions.playPause->setText(playing ? QStringLiteral("Pause") : QStringLiteral("Play"));
+    });
+    connect(&autosave, &Autosave::autosaveFailed, this, [this](const QString& m) {
+        emit notify(Level::Warning, QStringLiteral("Your work could not be backed up automatically (%1). Save the project to be safe.").arg(m.toHtmlEscaped()));
+    });
+    updateActions();
+}
+
+Controller::~Controller()
+{
+    // The engine emits from its own threads; stop it before anything it reports to goes away.
+    engine.shutdown();
+}
+
+void Controller::createActions()
+{
+    const auto make = [this](const char* icon, const QString& text, const QList<QKeySequence>& keys, auto&& fn) {
+        auto* a = new QAction(theme::icon(icon), text, this);
+        a->setShortcuts(keys);
+        a->setToolTip(keys.isEmpty() ? text : QStringLiteral("%1  (%2)").arg(text, keys.first().toString(QKeySequence::NativeText)));
+        connect(a, &QAction::triggered, this, fn);
+        return a;
+    };
+    auto& A = actions;
+    A.undo = make("undo", "Undo", {QKeySequence::Undo}, [this] { session.undo(); });
+    A.redo = make("redo", "Redo", {QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)}, [this] { session.redo(); });
+    A.copy = make("media", "Copy", {QKeySequence::Copy}, [this] {
+        m_clipboard = ops::copyClips(session.project(), session.selection());
+        updateActions();
+    });
+    A.cut = make("media", "Cut", {QKeySequence::Cut}, [this] {
+        m_clipboard = ops::copyClips(session.project(), session.selection());
+        const auto ids = session.selection();
+        session.edit("Cut", [&](Project& p) { return ops::deleteClips(p, ids, false); });
+    });
+    A.paste = make("media", "Paste at playhead", {QKeySequence::Paste}, [this] {
+        QSet<QString> added;
+        session.edit("Paste", [&](Project& p) { added = ops::pasteClips(p, m_clipboard, playhead()); return !added.isEmpty(); });
+        if (!added.isEmpty()) session.select(added);
+    });
+    A.duplicate = make("add", "Duplicate", {QKeySequence(Qt::CTRL | Qt::Key_D)}, [this] {
+        QSet<QString> added;
+        const auto ids = session.selection();
+        session.edit("Duplicate", [&](Project& p) { added = ops::duplicateClips(p, ids); return !added.isEmpty(); });
+        if (!added.isEmpty()) session.select(added);
+    });
+    A.selectAll = make("check", "Select all clips", {QKeySequence::SelectAll}, [this] {
+        QSet<QString> ids;
+        for (const auto& t : session.project().tracks)
+            for (const auto& c : t.clips) ids.insert(c.id);
+        session.select(ids);
+    });
+    A.deselect = make("close", "Deselect", {QKeySequence(Qt::Key_Escape)}, [this] { session.select({}); });
+    A.split = make("split", "Split at playhead", {QKeySequence(Qt::Key_S), QKeySequence(Qt::CTRL | Qt::Key_B)}, [this] {
+        const TimeUs t = playhead();
+        // Split the selection if the playhead is over it, otherwise whatever is under the playhead.
+        QSet<QString> ids;
+        for (const auto& id : session.selection())
+            if (const auto* c = session.project().clip(id); c && t > c->start && t < c->end()) ids.insert(id);
+        if (!session.edit("Split", [&](Project& p) { return ops::splitClips(p, ids, t); }))
+            emit notify(Level::Info, "Move the playhead inside a clip to split it.");
+    });
+    const auto trimTo = [this](ops::Edge edge) {
+        const TimeUs t = playhead();
+        QSet<QString> ids = session.selection();
+        if (ids.isEmpty())
+            for (const auto& track : session.project().tracks)
+                for (const auto& c : track.clips)
+                    if (t > c.start && t < c.end()) ids.insert(c.id);
+        session.edit(edge == ops::Edge::Start ? "Trim start" : "Trim end", [&](Project& p) {
+            bool any = false;
+            for (const auto& id : ids)
+                if (const auto* c = p.clip(id); c && t > c->start && t < c->end()) any |= ops::trimClip(p, id, edge, t);
+            return any;
+        });
+    };
+    A.trimLeft = make("trim-left", "Trim start to playhead", {QKeySequence(Qt::Key_Q)}, [=] { trimTo(ops::Edge::Start); });
+    A.trimRight = make("trim-right", "Trim end to playhead", {QKeySequence(Qt::Key_W)}, [=] { trimTo(ops::Edge::End); });
+    A.remove = make("delete", "Delete", {QKeySequence(Qt::Key_Delete), QKeySequence(Qt::Key_Backspace)}, [this] {
+        if (const QString id = session.selectedTransition(); !id.isEmpty()) {
+            session.edit("Remove transition", [&](Project& p) { return ops::removeTransition(p, id); });
+            return;
+        }
+        const auto ids = session.selection();
+        session.edit("Delete", [&](Project& p) { return ops::deleteClips(p, ids, false); });
+    });
+    A.rippleDelete = make("delete", "Delete and close gap", {QKeySequence(Qt::SHIFT | Qt::Key_Delete)}, [this] {
+        const auto ids = session.selection();
+        session.edit("Ripple delete", [&](Project& p) { return ops::deleteClips(p, ids, true); });
+    });
+    A.detachAudio = make("audio", "Detach audio", {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S)}, [this] {
+        if (const auto* c = selectedClip()) session.edit("Detach audio", [id = c->id](Project& p) { return ops::detachAudio(p, id); });
+    });
+    A.detachAudio->setShortcuts(QList<QKeySequence>{}); // Ctrl+Shift+S is Save As
+    A.detachAudio->setToolTip("Detach audio");
+    A.snap = make("snap", "Snapping", {QKeySequence(Qt::Key_N)}, [] {});
+    A.snap->setCheckable(true);
+    A.snap->setChecked(true);
+    A.addText = make("text", "Add text", {QKeySequence(Qt::Key_T)}, [this] { addTextClip(0); });
+    A.addVideoTrack = make("add-track", "Add video track", {}, [this] { session.edit("Add track", [](Project& p) { ops::addTrack(p, TrackKind::Video); return true; }); });
+    A.addAudioTrack = make("add-track", "Add audio track", {}, [this] { session.edit("Add track", [](Project& p) { ops::addTrack(p, TrackKind::Audio); return true; }); });
+
+    const auto step = [this](TimeUs delta) {
+        engine.pause();
+        engine.seek(std::clamp<TimeUs>(playhead() + delta, 0, std::max<TimeUs>(0, session.project().duration())));
+    };
+    A.playPause = make("play", "Play", {QKeySequence(Qt::Key_Space), QKeySequence(Qt::Key_K)}, [this] { engine.togglePlay(); });
+    A.previousFrame = make("prev-frame", "Previous frame", {QKeySequence(Qt::Key_Left)}, [=, this] { step(-frameDuration(session.project().fps)); });
+    A.nextFrame = make("next-frame", "Next frame", {QKeySequence(Qt::Key_Right)}, [=, this] { step(frameDuration(session.project().fps)); });
+    A.back = make("prev-frame", "Back 1 second", {QKeySequence(Qt::SHIFT | Qt::Key_Left)}, [=] { step(-kSecond); });
+    A.forward = make("next-frame", "Forward 1 second", {QKeySequence(Qt::SHIFT | Qt::Key_Right)}, [=] { step(kSecond); });
+    A.toStart = make("to-start", "Go to start", {QKeySequence(Qt::Key_Home)}, [this] { engine.seek(0); });
+    A.toEnd = make("to-end", "Go to end", {QKeySequence(Qt::Key_End)}, [this] {
+        engine.pause();
+        engine.seek(session.project().duration());
+    });
+    A.zoomIn = make("zoom-in", "Zoom in", {QKeySequence(Qt::CTRL | Qt::Key_Equal), QKeySequence(Qt::CTRL | Qt::Key_Plus)}, [] {});
+    A.zoomOut = make("zoom-out", "Zoom out", {QKeySequence(Qt::CTRL | Qt::Key_Minus)}, [] {});
+    A.zoomFit = make("fit", "Fit timeline", {QKeySequence(Qt::SHIFT | Qt::Key_Z)}, [] {});
+}
+
+void Controller::updateActions()
+{
+    auto& A = actions;
+    const bool any = !session.selection().isEmpty();
+    const bool content = !session.project().isEmpty();
+    A.undo->setEnabled(session.canUndo());
+    A.undo->setText(session.canUndo() ? QStringLiteral("Undo %1").arg(session.undoLabel().toLower()) : QStringLiteral("Undo"));
+    A.redo->setEnabled(session.canRedo());
+    A.redo->setText(session.canRedo() ? QStringLiteral("Redo %1").arg(session.redoLabel().toLower()) : QStringLiteral("Redo"));
+    for (auto* a : {A.cut, A.copy, A.duplicate, A.remove, A.rippleDelete, A.deselect}) a->setEnabled(any);
+    for (auto* a : {A.split, A.trimLeft, A.trimRight, A.selectAll, A.playPause, A.previousFrame, A.nextFrame, A.back, A.forward, A.toStart, A.toEnd, A.zoomFit})
+        a->setEnabled(content);
+    if (!session.selectedTransition().isEmpty())
+        for (auto* a : {A.remove, A.deselect}) a->setEnabled(true);
+    A.paste->setEnabled(!m_clipboard.empty());
+    const auto* c = selectedClip();
+    A.detachAudio->setEnabled(c && clipHasVideo(session.project(), *c) && clipHasAudio(session.project(), *c)
+                              && session.project().tracks[session.project().trackIndexOfClip(c->id)].kind == TrackKind::Video);
+}
+
+const Clip* Controller::selectedClip() const
+{
+    return session.selection().size() == 1 ? session.project().clip(*session.selection().cbegin()) : nullptr;
+}
+
+QStringList Controller::mediaFiles(const QStringList& paths)
+{
+    const QStringList known = MediaProbe::videoExtensions() + MediaProbe::audioExtensions() + MediaProbe::imageExtensions();
+    QStringList out;
+    for (const auto& path : paths) {
+        if (!QFileInfo(path).isDir()) {
+            out.append(path); // an explicitly chosen file is always tried; probing explains if it does not work
+            continue;
+        }
+        QDirIterator it(path, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext() && out.size() < 1000)
+            if (const auto info = it.nextFileInfo(); known.contains(info.suffix().toLower())) out.append(info.filePath());
+    }
+    return out;
+}
+
+void Controller::importFiles(const QStringList& paths, const std::optional<Placement>& placement)
+{
+    QStringList fresh;
+    for (const auto& path : mediaFiles(paths)) {
+        const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+        const auto& assets = session.project().assets;
+        const auto it = std::find_if(assets.cbegin(), assets.cend(), [&](const MediaAsset& a) { return a.path.compare(clean, Qt::CaseInsensitive) == 0; });
+        if (it != assets.cend() && !it->missing) {
+            if (placement) placeAsset(it->id, *placement); // already in the bin
+            continue;
+        }
+        if (placement) m_placements[clean] = *placement;
+        fresh.append(path);
+    }
+    if (!fresh.isEmpty()) media.import(fresh);
+    else if (!paths.isEmpty() && !placement) emit notify(Level::Info, "Nothing new to import: these files are already in the media bin, or the folder contains no media.");
+}
+
+void Controller::onImported(const MediaAsset& imported)
+{
+    MediaAsset a = imported;
+    if (const QString target = m_relinks.take(a.path); !target.isEmpty()) {
+        session.updateAssets([&](QList<MediaAsset>& assets) {
+            for (auto& old : assets)
+                if (old.id == target) {
+                    a.id = old.id;
+                    old = a;
+                }
+        });
+        return;
+    }
+    QString id;
+    session.updateAssets([&](QList<MediaAsset>& assets) {
+        for (auto& old : assets)
+            if (old.path.compare(a.path, Qt::CaseInsensitive) == 0) { // reimport of a file that had gone missing
+                id = a.id = old.id;
+                old = a;
+                return;
+            }
+        id = a.id = newId();
+        assets.append(a);
+    });
+    if (const auto it = m_placements.constFind(a.path); it != m_placements.cend()) {
+        const Placement where = *it;
+        m_placements.erase(it);
+        placeAsset(id, where);
+    }
+}
+
+QString Controller::insertAsset(Project& p, const MediaAsset& a, const Placement& where) const
+{
+    // The first video sets the format, unless the user already chose one.
+    const bool hasVideo = std::any_of(p.tracks.cbegin(), p.tracks.cend(), [&](const Track& t) {
+        return std::any_of(t.clips.cbegin(), t.clips.cend(), [&](const Clip& c) {
+            const auto* used = p.asset(c.assetId);
+            return used && used->kind == MediaKind::Video;
+        });
+    });
+    const Project untouched;
+    if (!hasVideo && p.width == untouched.width && p.height == untouched.height && p.fps == untouched.fps) ops::adoptFormat(p, a);
+    const Clip clip = ops::makeAssetClip(p, a);
+    if (where.automatic) return ops::addClipAt(p, clip, where.start);
+    const int track = p.trackIndex(where.trackId);
+    if (track >= 0)
+        if (const QString id = ops::insertClip(p, clip, track, where.start); !id.isEmpty()) return id;
+    return ops::insertOnNewTrack(p, clip, where.start);
+}
+
+void Controller::addAssetsToTimeline(const QStringList& assetIds)
+{
+    QSet<QString> added;
+    session.edit("Add to timeline", [&](Project& p) {
+        for (const auto& id : assetIds)
+            if (const auto* a = session.project().asset(id); a && !a->missing) added.insert(insertAsset(p, *a, {.start = playhead(), .automatic = true}));
+        return !added.isEmpty();
+    });
+    if (!added.isEmpty()) session.select(added);
+}
+
+void Controller::placeAsset(const QString& assetId, const Placement& where)
+{
+    const auto* a = session.project().asset(assetId);
+    if (!a) return;
+    if (a->missing) {
+        emit notify(Level::Warning, QStringLiteral("%1 is offline. Right-click it in the media bin to locate the file.").arg(a->name.toHtmlEscaped()));
+        return;
+    }
+    const MediaAsset asset = *a;
+    QString id;
+    session.edit("Add to timeline", [&](Project& p) { id = insertAsset(p, asset, where); return !id.isEmpty(); });
+    if (!id.isEmpty()) session.select({id});
+}
+
+void Controller::removeAssets(const QStringList& assetIds)
+{
+    session.edit("Remove media", [&](Project& p) {
+        bool any = false;
+        for (const auto& id : assetIds) any |= ops::removeAsset(p, id);
+        return any;
+    });
+    emit session.assetsChanged();
+}
+
+void Controller::relink(const QString& assetId, const QString& path)
+{
+    const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    m_relinks[clean] = assetId;
+    media.invalidate(clean);
+    media.import({path});
+}
+
+void Controller::refreshMissing()
+{
+    session.updateAssets([](QList<MediaAsset>& assets) {
+        Project probe;
+        probe.assets = assets;
+        ProjectFile::refreshMissing(probe);
+        assets = probe.assets;
+    }, false);
+}
+
+const QList<TextPreset>& Controller::textPresets()
+{
+    static const QList<TextPreset> presets{
+        {"Title", {.text = "Your title", .size = 130, .bold = true}, 0},
+        {"Subtitle", {.text = "A line that supports it", .size = 64, .bold = false}, 0.12},
+        {"Caption", {.text = "Caption text", .size = 56, .bold = true, .shadow = false, .background = true}, 0.38},
+        {"Lower third", {.text = "Name\nRole", .size = 50, .bold = true, .align = 0, .shadow = false, .background = true, .backgroundColor = QColor(0xb8, 0x4a, 0x20, 230)}, 0.33},
+    };
+    return presets;
+}
+
+void Controller::addTextClip(int preset, const std::optional<Placement>& where)
+{
+    if (preset < 0 || preset >= textPresets().size()) return;
+    const auto& t = textPresets()[preset];
+    QString id;
+    session.edit("Add text", [&](Project& p) {
+        const Clip c = ops::makeTextClip(p, t.style, t.posY);
+        if (!where) id = ops::addClipAt(p, c, playhead());
+        else if (const int track = p.trackIndex(where->trackId); track >= 0) id = ops::insertClip(p, c, track, where->start);
+        if (id.isEmpty()) id = ops::insertOnNewTrack(p, c, where ? where->start : playhead());
+        return true;
+    });
+    session.select({id});
+    emit editTextRequested();
+}
+
+void Controller::applyTransition(TransitionType type)
+{
+    const auto& project = session.project();
+    if (!session.selectedTransition().isEmpty()) {
+        setTransitionType(session.selectedTransition(), type);
+        return;
+    }
+    QStringList targets;
+    if (session.selection().isEmpty()) {
+        const QString nearest = ops::nearestCut(project, playhead());
+        if (nearest.isEmpty()) {
+            // No cuts at all: play it inside the clip under the playhead.
+            for (int ti = 0; ti < project.tracks.size(); ++ti)
+                for (const auto& c : project.tracks[ti].clips)
+                    if (project.tracks[ti].kind == TrackKind::Video && !project.tracks[ti].locked && playhead() >= c.start && playhead() < c.end()) {
+                        placeTransition(type, ti, playhead());
+                        return;
+                    }
+            emit notify(Level::Info, "Put a clip on the timeline first. Transitions go at the cut between two clips, or anywhere you drag them.");
+            return;
+        }
+        targets = {nearest};
+    } else {
+        // Selected clips: the cut in front of each. For one clip with nothing before it, the cut behind it.
+        for (int ti = 0; ti < project.tracks.size(); ++ti)
+            for (int i = 0; i < project.tracks[ti].clips.size(); ++i)
+                if (session.selection().contains(project.tracks[ti].clips[i].id) && ops::previousAdjacent(project.tracks[ti], i)) targets.append(project.tracks[ti].clips[i].id);
+        if (targets.isEmpty() && session.selection().size() == 1) {
+            const QString id = *session.selection().cbegin();
+            const auto& track = project.tracks[project.trackIndexOfClip(id)];
+            const auto index = std::find_if(track.clips.cbegin(), track.clips.cend(), [&](const Clip& c) { return c.id == id; }) - track.clips.cbegin();
+            const auto* next = ops::nextAdjacent(track, int(index));
+            targets = {next ? next->id : id};
+        }
+        if (targets.isEmpty()) targets = session.selection().values();
+    }
+    QStringList added;
+    session.edit("Transition", [&](Project& p) {
+        for (const auto& id : targets)
+            if (const QString tr = ops::addTransitionAtCut(p, id, type); !tr.isEmpty()) added.append(tr);
+        return !added.isEmpty();
+    });
+    if (added.isEmpty()) emit notify(Level::Info, "Transitions work on clips on unlocked video tracks, where there is room for them.");
+    else if (added.size() == 1) session.selectTransition(added.first());
+}
+
+void Controller::placeTransition(TransitionType type, int trackIndex, TimeUs start)
+{
+    QString id;
+    session.edit("Transition", [&](Project& p) { return !(id = ops::addTransition(p, trackIndex, type, start)).isEmpty(); });
+    if (id.isEmpty()) emit notify(Level::Info, "There is no room for a transition on this track.");
+    else session.selectTransition(id);
+}
+
+void Controller::setTransitionType(const QString& id, TransitionType type)
+{
+    session.edit("Transition", [&](Project& p) { return ops::setTransitionType(p, id, type); });
+    session.selectTransition(id);
+}
+
+} // namespace fw

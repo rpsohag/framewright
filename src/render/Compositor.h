@@ -1,0 +1,60 @@
+#pragma once
+
+#include "core/Model.h"
+#include "render/D3D.h"
+#include "render/SourceCache.h"
+
+#include <QTransform>
+#include <memory>
+
+namespace fw {
+
+/// Draws a project at a point in time. Preview and export both use this class, which is what keeps them identical.
+/// Owned and used by a single thread.
+class Compositor {
+public:
+    [[nodiscard]] static std::unique_ptr<Compositor> create(D3DDevice device, QString* error);
+
+    /// Renders to `out`, whose size may differ from the project's; everything scales with it.
+    void render(const Project& p, TimeUs t, const RenderTarget& out);
+    /// Opens the media needed shortly after `t` in the background, so cuts do not stall playback.
+    void prefetch(const Project& p, TimeUs t);
+
+    /// Copies `src` into `viewport` of a target, scaling it, with everything around it filled with `background`.
+    void blit(const RenderTarget& src, ID3D11RenderTargetView* dst, int dstWidth, int dstHeight, QRectF viewport, QColor background);
+    /// Outline of a quad given in destination pixels.
+    void drawOutline(ID3D11RenderTargetView* dst, int dstWidth, int dstHeight, const QPolygonF& quad, QColor color, double thickness, bool handles);
+    /// One frame of a transition between two opaque pictures of the same size, for previews in the interface.
+    [[nodiscard]] QImage transitionFrame(TransitionType type, double progress, const QImage& from, const QImage& to);
+    /// Splits a BGRA target into NV12-style luma and half-size chroma planes for the encoder.
+    void convertToYuv(const RenderTarget& src, const RenderTarget& luma, const RenderTarget& chroma);
+
+    [[nodiscard]] const D3DDevice& device() const { return m_d3d; }
+    /// Problems opening or decoding media since the last call, already worded for users.
+    [[nodiscard]] QStringList takeErrors() { return m_sources->takeErrors(); }
+
+private:
+    struct Params;
+    struct Vertex { float x, y, u, v; };
+
+    explicit Compositor(D3DDevice device) : m_d3d(std::move(device)) {}
+    bool init(QString* error);
+    void drawClip(const Project& p, const Clip& c, TimeUs t, const RenderTarget& out);
+    void drawQuad(ID3D11RenderTargetView* rtv, int w, int h, const Vertex (&v)[4], const Params& params, ID3D11PixelShader* ps,
+                  ID3D11ShaderResourceView* t0, ID3D11ShaderResourceView* t1, bool blend);
+    void blendTransition(TransitionType type, double progress, ID3D11ShaderResourceView* from, ID3D11ShaderResourceView* to, const RenderTarget& out);
+    void ensureLayers(int w, int h);
+
+    D3DDevice m_d3d;
+    std::unique_ptr<SourceCache> m_sources;
+    ComPtr<ID3D11VertexShader> m_vs;
+    ComPtr<ID3D11InputLayout> m_layout;
+    ComPtr<ID3D11PixelShader> m_psLayer, m_psTransition, m_psBlit, m_psSolid, m_psLuma, m_psChroma;
+    ComPtr<ID3D11Buffer> m_vertices, m_params;
+    ComPtr<ID3D11SamplerState> m_sampler;
+    ComPtr<ID3D11BlendState> m_blend;
+    ComPtr<ID3D11RasterizerState> m_raster;
+    RenderTarget m_layerA, m_layerB;
+};
+
+} // namespace fw
