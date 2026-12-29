@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Framewright VERSION 0.1.0 LANGUAGES CXX RC)
+project(Framewright VERSION 0.0.1 LANGUAGES CXX RC)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Framewright targets 64-bit Windows only.")
