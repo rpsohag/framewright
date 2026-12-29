@@ -4,6 +4,7 @@
 #include "ui/MainWindow.h"
 #include "ui/MediaBin.h"
 #include "ui/PlayerWindow.h"
+#include "ui/PresetTile.h"
 #include "ui/PreviewPanel.h"
 #include "ui/SidePanel.h"
 #include "ui/Theme.h"
@@ -20,11 +21,13 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 #include <QUrl>
 
 using namespace fw;
@@ -291,6 +294,259 @@ private slots:
         c.session.markSaved(file);
     }
 
+    void effectLibrary()
+    {
+        importAll({media("pattern_1080p.mp4"), media("tone.mp3")});
+        auto& c = m_window->controller();
+        auto* side = m_window->findChild<SidePanel*>();
+        side->showPage(SidePanel::Effects);
+        const auto tile = [&](const char* id) { return static_cast<PresetTile*>(m_window->findChild<QAbstractButton*>(QStringLiteral("effect-") + id)); };
+        QSignalSpy notes(&c, &Controller::notify);
+        tile("heartDrift")->click(); // nothing to put it on yet
+        QCOMPARE(notes.size(), 1);
+
+        c.addAssetsToTimeline({project().assets[0].id, project().assets[1].id});
+        const auto clipOf = [&](TrackKind kind) {
+            for (const auto& t : project().tracks)
+                if (t.kind == kind && !t.clips.isEmpty()) return t.clips.first().id;
+            return QString();
+        };
+        const QString id = clipOf(TrackKind::Video), sound = clipOf(TrackKind::Audio);
+        const auto effects = [&] { return project().clip(id)->effects; };
+
+        // Categories and search.
+        QAbstractButton* retro = nullptr;
+        for (auto* b : side->findChildren<QToolButton*>("chip"))
+            if (b->text() == "Retro" && b->isVisible()) retro = b;
+        QVERIFY(retro && tile("heartDrift")->isVisible() && tile("heartDrift")->width() >= 84);
+        retro->click();
+        QVERIFY(tile("rgbShear")->isVisible() && !tile("heartDrift")->isVisible());
+        auto* search = m_window->findChild<QLineEdit*>("effectSearch");
+        search->setText("shake");
+        QVERIFY(tile("cameraWiggle")->isVisible() && !tile("bokehFlash")->isVisible() && !retro->isChecked());
+        search->setText("nothing like this");
+        QVERIFY(!tile("cameraWiggle")->isVisible());
+        search->clear();
+        QVERIFY(tile("heartDrift")->isVisible() && tile("bokehFlash")->isVisible());
+
+        // A click adds it at the playhead, in a row of its own above the clips, and selects it.
+        const double before = m_view->trackRect(0).top();
+        c.session.select({});
+        c.engine.seek(kSecond);
+        tile("heartDrift")->click();
+        QCOMPARE(effects().size(), 1);
+        QCOMPARE(effects()[0].type, EffectType::HeartDrift);
+        const QString block = c.session.selectedEffect();
+        QCOMPARE(block, effects()[0].id);
+        const auto now = [&] { return project().block(block); };
+        QCOMPARE(now().start, kSecond);
+        QCOMPARE(now().duration, ops::kDefaultEffect);
+        QVERIFY(m_view->trackRect(0).top() > before || m_view->trackRect(0).top() >= m_view->blockRect(block).bottom());
+        QVERIFY(m_view->blockRect(block).bottom() <= m_view->clipRect(id).top());
+        QVERIFY(tile("heartDrift")->isOn() && !tile("oldTv")->isOn());
+        tile("oldTv")->click(); // at the same place: another kind
+        QCOMPARE(effects().size(), 1);
+        QCOMPARE(now().effect->type, EffectType::OldTv);
+        QVERIFY(!tile("heartDrift")->isOn() && tile("oldTv")->isOn());
+
+        // Its properties on the right.
+        auto* amount = m_window->findChild<QWidget*>("effectAmount");
+        auto* length = m_window->findChild<QWidget*>("effectLength");
+        QVERIFY(amount->isVisible() && length->isVisible());
+        amount->findChild<QDoubleSpinBox*>()->setValue(35);
+        QCOMPARE(now().effect->amount, 0.35);
+        c.actions.undo->trigger();
+        QCOMPARE(now().effect->amount, effectInfo(EffectType::OldTv)->amount);
+        length->findChild<QDoubleSpinBox*>()->setValue(2);
+        QCOMPARE(now().duration, 2 * kSecond);
+        QCOMPARE(now().start, kSecond);
+
+        // Dragged with the mouse: the middle moves it, the edges make it longer or shorter.
+        c.actions.snap->setChecked(false);
+        const auto drag = [&](QPointF from, double dx) {
+            QTest::mousePress(canvas(), Qt::LeftButton, {}, from.toPoint());
+            for (int i = 1; i <= 4; ++i) {
+                const QPointF at = from + QPointF(dx * i / 4, 0);
+                QMouseEvent move(QEvent::MouseMove, at, canvas()->mapToGlobal(at), Qt::NoButton, Qt::LeftButton, {});
+                QApplication::sendEvent(canvas(), &move);
+            }
+            QTest::mouseRelease(canvas(), Qt::LeftButton, {}, (from + QPointF(dx, 0)).toPoint());
+        };
+        const auto rect = [&] { return m_view->blockRect(block); };
+        const double second = m_view->pixelsPerSecond();
+        drag(rect().center(), second);
+        QVERIFY(std::abs(now().start - 2 * kSecond) < 80000);
+        QCOMPARE(now().duration, 2 * kSecond);
+        drag({rect().right() - 2, rect().center().y()}, second);
+        QVERIFY(std::abs(now().duration - 3 * kSecond) < 80000);
+        drag({rect().left() + 2, rect().center().y()}, second);
+        QVERIFY(std::abs(now().start - 3 * kSecond) < 80000);
+        QVERIFY(std::abs(now().duration - 2 * kSecond) < 120000);
+        c.actions.undo->trigger();
+        QVERIFY(std::abs(now().start - 2 * kSecond) < 80000);
+
+        // Delete removes it and not the clip.
+        QCOMPARE(c.session.selectedEffect(), block);
+        c.actions.remove->trigger();
+        QVERIFY(effects().isEmpty());
+        QVERIFY(project().clip(id));
+
+        // Sound has no picture.
+        notes.clear();
+        c.session.select({sound});
+        tile("heartDrift")->click();
+        QCOMPARE(notes.size(), 1);
+        QVERIFY(effects().isEmpty() && project().clip(sound)->effects.isEmpty());
+
+        // Dropped at a time on a video track, and only there.
+        QMimeData m;
+        m.setData(mime::kEffect, QByteArray::number(int(EffectType::RgbShear)));
+        QWidget* target = canvas();
+        const auto send = [&](QPointF at) {
+            QDragEnterEvent enter(at.toPoint(), Qt::CopyAction, &m, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(target, &enter);
+            QDropEvent drop(at, Qt::CopyAction, &m, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(target, &drop);
+        };
+        const auto spot = [&](double seconds) { return QPointF(m_view->xAt(TimeUs(seconds * kSecond)), m_view->clipRect(id).center().y()); };
+        send(spot(0.5));
+        QCOMPARE(effects().size(), 1);
+        QVERIFY(std::abs(effects()[0].offset - kSecond / 2) < 80000);
+        m.setData(mime::kEffect, QByteArray::number(int(EffectType::NextPage)));
+        send(spot(1.5)); // on top of it: another kind
+        QCOMPARE(effects().size(), 1);
+        QCOMPARE(effects()[0].type, EffectType::NextPage);
+        send(spot(4.5)); // beside it: a second one
+        QCOMPARE(effects().size(), 2);
+        send(m_view->clipRect(sound).center());
+        QVERIFY(project().clip(sound)->effects.isEmpty());
+
+        // With many tracks, the timeline scrolls to a new one.
+        QVERIFY(c.session.edit("Tracks", [](Project& p) { for (int i = 0; i < 8; ++i) ops::addTrack(p, TrackKind::Video); return true; }));
+        c.session.select({});
+        c.engine.seek(0);
+        m_view->verticalScrollBar()->setValue(0);
+        QVERIFY(m_view->clipRect(id).bottom() > canvas()->height());
+        m.setData(mime::kEffect, QByteArray::number(int(EffectType::BokehFlash)));
+        tile("bokehFlash")->click();
+        QTRY_VERIFY(m_view->blockRect(c.session.selectedEffect()).bottom() <= canvas()->height());
+        QVERIFY(m_view->blockRect(c.session.selectedEffect()).top() > 0);
+
+        // Dropped on the picture, it goes to the playhead.
+        while (!effects().isEmpty()) QVERIFY(c.session.edit("Clear", [&](Project& p) { return ops::removeBlock(p, p.clip(id)->effects.first().id); }));
+        c.session.select({sound});
+        c.engine.seek(kSecond);
+        target = m_window->findChild<PreviewSurface*>();
+        send(target->rect().center());
+        QCOMPARE(effects().size(), 1);
+        QCOMPARE(effects()[0].offset, kSecond);
+        c.actions.snap->setChecked(true);
+    }
+
+    void stickerLibrary()
+    {
+        importAll({media("pattern_1080p.mp4")});
+        auto& c = m_window->controller();
+        c.addAssetsToTimeline({project().assets[0].id});
+        m_window->findChild<SidePanel*>()->showPage(SidePanel::Stickers);
+        const auto tile = [&](const char* id) { return m_window->findChild<QAbstractButton*>(QStringLiteral("sticker-") + id); };
+        const auto clips = [&] {
+            int n = 0;
+            for (const auto& t : project().tracks) n += int(t.clips.size());
+            return n;
+        };
+        const auto last = [&] { return *c.selectedClip(); };
+
+        // Categories and search.
+        QAbstractButton* love = nullptr;
+        for (auto* b : m_window->findChildren<QToolButton*>("chip"))
+            if (b->text() == "Love") love = b;
+        QVERIFY(love && tile("fire")->isVisible());
+        love->click();
+        QVERIFY(tile("heart")->isVisible() && !tile("fire")->isVisible());
+        auto* search = m_window->findChild<QLineEdit*>("stickerSearch");
+        search->setText("discount");
+        QVERIFY(tile("sale")->isVisible() && !tile("heart")->isVisible() && !love->isChecked());
+        search->setText("nothing like this");
+        QVERIFY(!tile("sale")->isVisible());
+        search->clear();
+        QVERIFY(tile("heart")->isVisible() && tile("fire")->isVisible());
+        QVERIFY(tile("fire")->width() >= 60 && tile("fire")->width() == tile("fire")->height());
+
+        // A click puts it over the video at the playhead, in the middle and not too large.
+        c.engine.seek(kSecond);
+        tile("fire")->click();
+        QTRY_COMPARE_WITH_TIMEOUT(clips(), 2, 10000);
+        QCOMPARE(project().trackIndexOfClip(last().id), 0);
+        QCOMPARE(project().trackCount(TrackKind::Video), 2);
+        QCOMPARE(last().start, kSecond);
+        QCOMPARE(last().posX, 0);
+        QVERIFY(last().scale > 0.2 && last().scale < 0.5);
+        QCOMPARE(project().width, 1920);
+        const double fire = last().scale;
+        tile("fire")->click(); // the same moment again: over the first one
+        QTRY_COMPARE_WITH_TIMEOUT(clips(), 3, 10000);
+        QCOMPARE(project().trackIndexOfClip(last().id), 0);
+        QCOMPARE(project().trackCount(TrackKind::Video), 3);
+        QCOMPARE(project().assets.size(), 2);
+        tile("subscribe")->click(); // a wide one covers about the same area
+        QTRY_COMPARE_WITH_TIMEOUT(clips(), 4, 10000);
+        QVERIFY(last().scale < fire);
+
+        // Dropped on the picture, it lands there; other things are left to the window.
+        auto* surface = m_window->findChild<PreviewSurface*>();
+        const QSizeF dpr = QSizeF(surface->size()) * surface->devicePixelRatioF();
+        const QRectF pic = PlaybackEngine::pictureRect(dpr, project());
+        const QPointF at = (pic.topLeft() + QPointF(pic.width() * 0.75, pic.height() * 0.25)) / surface->devicePixelRatioF();
+        QMimeData m;
+        m.setData(mime::kSticker, "heart");
+        QDragEnterEvent enter(at.toPoint(), Qt::CopyAction, &m, Qt::LeftButton, {});
+        QApplication::sendEvent(surface, &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(at, Qt::CopyAction, &m, Qt::LeftButton, {});
+        QApplication::sendEvent(surface, &drop);
+        QTRY_COMPARE_WITH_TIMEOUT(clips(), 5, 10000);
+        QVERIFY(std::abs(last().posX - 0.25) < 0.01 && std::abs(last().posY + 0.25) < 0.01);
+
+        // Dropped on the video's own track in the timeline, it goes over the video at that time, not after it.
+        const int before = project().trackCount(TrackKind::Video);
+        c.session.select({});
+        const int main = before - 1;
+        const QPointF to(m_view->xAt(kSecond / 2), m_view->trackRect(main).center().y());
+        m.setData(mime::kSticker, "star");
+        QDragEnterEvent enterTimeline(to.toPoint(), Qt::CopyAction, &m, Qt::LeftButton, {});
+        QApplication::sendEvent(canvas(), &enterTimeline);
+        QVERIFY(enterTimeline.isAccepted());
+        QDropEvent dropTimeline(to, Qt::CopyAction, &m, Qt::LeftButton, {});
+        QApplication::sendEvent(canvas(), &dropTimeline);
+        QTRY_COMPARE_WITH_TIMEOUT(clips(), 6, 10000);
+        QVERIFY(project().trackIndexOfClip(last().id) < project().trackCount(TrackKind::Video) - 1);
+        QVERIFY(std::abs(last().start - kSecond / 2) < 200000);
+
+        // One step back takes it away again.
+        session().undo();
+        QCOMPARE(clips(), 5);
+    }
+
+    void stickersFromAnotherComputer()
+    {
+        auto& c = m_window->controller();
+        c.addSticker("trophy");
+        QTRY_COMPARE_WITH_TIMEOUT(project().assets.size(), 1, 10000);
+        QTRY_VERIFY(c.selectedClip());
+        const QString file = m_dir.filePath("sticker.fwproj");
+        Project p = project();
+        p.assets[0].path = "C:/Users/someone else/AppData/Local/" + QFileInfo(qEnvironmentVariable("FRAMEWRIGHT_DATA_DIR")).fileName() + "/stickers/Trophy.png";
+        QVERIFY(ProjectFile::save(p, file, nullptr));
+        QVERIFY(QFile::remove(StickerLibrary::filePath(*StickerLibrary::find("trophy"))));
+        QVERIFY(m_window->openProject(file));
+        QVERIFY(!m_window->findChild<Banner*>()->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!project().assets[0].missing, 10000);
+        QVERIFY(QFileInfo::exists(project().assets[0].path));
+        QCOMPARE(project().tracks[0].clips.size(), 1);
+        c.session.markSaved(file);
+    }
+
     void audioEditing()
     {
         auto& c = m_window->controller();
@@ -355,7 +611,7 @@ private slots:
             return tr ? k->start + tr->offset : -1;
         };
         QCOMPARE(start(), cut);
-        const auto block = [&] { return m_view->transitionRect(id); };
+        const auto block = [&] { return m_view->blockRect(id); };
         const auto grip = [&] { return block().center().toPoint(); };
         QVERIFY(block().bottom() <= m_view->trackRect(0).top()); // above the clips, not on them
 
@@ -397,7 +653,7 @@ private slots:
         QVERIFY(start() < was - kSecond / 3);
         QVERIFY(clips() == before);
         QTest::keyClick(m_window.get(), Qt::Key_Escape); // harmless without a drag
-        session().selectTransition(id);
+        session().selectBlock(id);
 
         // Another kind replaces it in place; Delete removes only the transition.
         const TimeUs place = start();

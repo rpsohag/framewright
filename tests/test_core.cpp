@@ -197,6 +197,156 @@ private slots:
         QVERIFY(!f.p.tracks[1].clips[0].muted);
     }
 
+    void effectList()
+    {
+        QSet<QString> ids, names;
+        QMap<QString, int> perCategory;
+        QString last;
+        int number = 0;
+        for (const auto& e : effectInfos()) {
+            QCOMPARE(effectInfo(e.type), &e);
+            ids.insert(e.id);
+            names.insert(e.name.toLower());
+            number = std::max(number, int(e.type));
+            QVERIFY(e.amount >= 0 && e.amount <= 1);
+            QVERIFY2(e.category == last || !perCategory.contains(e.category), qPrintable(e.category)); // kept together
+            ++perCategory[last = e.category];
+        }
+        QCOMPARE(effectInfos().size(), kEffectCount - 1);
+        QCOMPARE(number, kEffectCount - 1);
+        QCOMPARE(ids.size(), effectInfos().size());
+        QCOMPARE(names.size(), effectInfos().size());
+        for (const int n : perCategory) QVERIFY(n >= 2);
+        QCOMPARE(effectInfo(EffectType::None), nullptr);
+    }
+
+    void effectBlocks()
+    {
+        Fixture f;
+        const auto a = f.add(0); // clips of the fixture touch each other when added one after the other
+        const TimeUs cut = f.p.clip(a)->end();
+        const auto b = f.add(cut);
+        QCOMPARE(f.p.clip(b)->start, cut);
+        const auto at = [&](const QString& id) { return f.p.block(id); };
+
+        // Three seconds where it was asked for, or as much as there is room for.
+        const auto hearts = ops::addEffect(f.p, 0, EffectType::HeartDrift, kSecond / 2, kSecond);
+        QVERIFY(at(hearts).effect);
+        QCOMPARE(at(hearts).start, kSecond / 2);
+        QCOMPARE(at(hearts).duration, kSecond);
+        QCOMPARE(at(hearts).effect->amount, effectInfo(EffectType::HeartDrift)->amount);
+        const auto squeezed = ops::addEffect(f.p, 0, EffectType::OldTv, 0);
+        QCOMPARE(at(squeezed).start, 0);
+        QCOMPARE(at(squeezed).duration, kSecond / 2);
+        QVERIFY(ops::removeBlock(f.p, squeezed));
+        QVERIFY(ops::addEffect(f.p, 0, EffectType::None, 0).isEmpty());
+        QVERIFY(ops::addEffect(f.p, 1, EffectType::OldTv, 0).isEmpty()); // sound
+        QVERIFY(ops::addEffect(f.p, 9, EffectType::OldTv, 0).isEmpty());
+        QCOMPARE(effectAt(f.p.tracks[0], kSecond).effect->id, hearts);
+        QVERIFY(!effectAt(f.p.tracks[0], kSecond / 2 - 1) && !effectAt(f.p.tracks[0], kSecond * 3 / 2));
+
+        // It can go anywhere over the clips, also over a cut, and beside a transition.
+        const auto transition = ops::addTransitionAtCut(f.p, b, TransitionType::Dissolve);
+        QVERIFY(!transition.isEmpty());
+        QVERIFY(ops::moveBlock(f.p, hearts, cut - kSecond / 5));
+        QCOMPARE(at(hearts).start, cut - kSecond / 5);
+        QCOMPARE(at(hearts).duration, kSecond);
+        QCOMPARE(at(hearts).clip->id, b); // the one it covers most of
+        QCOMPARE(at(transition).start, cut);
+        QVERIFY(ops::trimBlock(f.p, hearts, ops::Edge::End, cut + kSecond / 2));
+        QCOMPARE(at(hearts).end(), cut + kSecond / 2);
+        QVERIFY(ops::trimBlock(f.p, hearts, ops::Edge::Start, cut - kSecond / 2));
+        QCOMPARE(at(hearts).start, cut - kSecond / 2);
+        QVERIFY(ops::setEffectType(f.p, hearts, EffectType::NextPage));
+        QVERIFY(ops::setEffectAmount(f.p, hearts, 7));
+        QCOMPARE(at(hearts).effect->amount, 1);
+        QVERIFY(!ops::setEffectType(f.p, transition, EffectType::NextPage));
+
+        // Others of its kind are in the way.
+        const auto tv = ops::addEffect(f.p, 0, EffectType::OldTv, cut, kSecond / 2);
+        QVERIFY(at(tv).start >= at(hearts).end() || at(tv).end() <= at(hearts).start);
+        QVERIFY(ops::trimBlock(f.p, tv, ops::Edge::Start, 0));
+        QVERIFY(at(tv).start >= at(hearts).end() || at(tv).end() <= at(hearts).start);
+        QVERIFY(ops::removeBlock(f.p, tv));
+
+        // A split changes nothing about it.
+        const auto before = at(hearts);
+        const TimeUs start = before.start, end = before.end();
+        QVERIFY(ops::splitClips(f.p, {}, cut + kSecond / 5));
+        QCOMPARE(at(hearts).start, start);
+        QCOMPARE(at(hearts).end(), end);
+
+        f.p.tracks[0].locked = true;
+        QVERIFY(ops::addEffect(f.p, 0, EffectType::OldTv, 0).isEmpty());
+        QVERIFY(!ops::moveBlock(f.p, hearts, 0) && !ops::removeBlock(f.p, hearts) && !ops::setEffectAmount(f.p, hearts, 0.5));
+        QCOMPARE(violation(f.p), QString());
+    }
+
+    void effectsTravelWithClips()
+    {
+        Fixture f;
+        const auto a = f.add(0);
+        const TimeUs length = f.p.clip(a)->duration;
+        const auto id = ops::addEffect(f.p, 0, EffectType::OldTv, kSecond / 2, kSecond);
+        QVERIFY(ops::moveClips(f.p, {a}, 5 * kSecond, 0));
+        QCOMPARE(f.p.block(id).start, 5 * kSecond + kSecond / 2);
+        // Trimming the clip cuts off what no longer has a picture, and moves nothing.
+        QVERIFY(ops::trimClip(f.p, a, ops::Edge::Start, 6 * kSecond));
+        QCOMPARE(f.p.block(id).start, 6 * kSecond);
+        QCOMPARE(f.p.block(id).end(), 6 * kSecond + kSecond / 2);
+        // Copies have their own.
+        const auto copies = ops::duplicateClips(f.p, {a});
+        QCOMPARE(copies.size(), 1);
+        const auto* copy = f.p.clip(*copies.cbegin());
+        QCOMPARE(copy->effects.size(), 1);
+        QVERIFY(copy->effects[0].id != id);
+        QVERIFY(ops::detachAudio(f.p, a));
+        for (const auto& t : f.p.tracks)
+            if (t.kind == TrackKind::Audio)
+                for (const auto& c : t.clips) QVERIFY(c.effects.isEmpty());
+        QVERIFY(ops::deleteClips(f.p, {a}, false));
+        QVERIFY(!f.p.block(id));
+        QVERIFY(length > 0);
+        QCOMPARE(violation(f.p), QString());
+    }
+
+    void effectsInTheProjectFile()
+    {
+        Fixture f;
+        const auto a = f.add(0);
+        QString error;
+        // Every kind is written and read.
+        for (const auto& e : effectInfos()) {
+            f.p.clip(a)->effects.clear();
+            const auto id = ops::addEffect(f.p, 0, e.type, kSecond / 2, kSecond / 2);
+            QVERIFY(ops::setEffectAmount(f.p, id, 0.25));
+            const auto back = ProjectFile::fromJson(ProjectFile::toJson(f.p, {}), {}, &error);
+            QVERIFY2(back, qPrintable(error));
+            QCOMPARE(back->clip(a)->effects, f.p.clip(a)->effects);
+        }
+        const QByteArray json = ProjectFile::toJson(f.p, {});
+        const auto from = json.indexOf("\"effects\"");
+        QVERIFY(from > 0);
+        const auto read = [&](const char* effects) {
+            QByteArray other = json;
+            other.replace(from, json.indexOf(']', from) - from + 1, effects);
+            const auto p = ProjectFile::fromJson(other, {}, &error);
+            return p ? p->clip(a)->effects : QList<Effect>{};
+        };
+        // Unknown kinds and strange numbers from other hands do no harm.
+        const auto odd = read(R"("effects": [{"type": "sepia", "duration": 1000000}, {"type": "nextPage", "amount": 7, "duration": 500000}, 5, {"type": "oldTv", "offset": 99000000000, "duration": 1000}])");
+        QCOMPARE(odd.size(), 1);
+        QCOMPARE(odd[0].type, EffectType::NextPage);
+        QCOMPARE(odd[0].amount, 1);
+        QVERIFY(!odd[0].id.isEmpty());
+        // Effects used to be for whole clips; the first one stays, over all of the clip.
+        const auto old = read(R"("effects": [{"type": "oldTv", "amount": 0.5}, {"type": "nextPage", "amount": 0.5}])");
+        QCOMPARE(old.size(), 1);
+        QCOMPARE(old[0].type, EffectType::OldTv);
+        QCOMPARE(old[0].offset, 0);
+        QCOMPARE(old[0].duration, f.p.clip(a)->duration);
+    }
+
     void fadesStayInsideTheClip()
     {
         Fixture f;
@@ -254,8 +404,8 @@ private slots:
                 case 11:
                     if (const auto* c = f.p.clip(id); !c->transitions.isEmpty()) {
                         const QString tr = c->transitions.first().id;
-                        if (pick(2)) ops::moveTransition(f.p, tr, t);
-                        else ops::trimTransition(f.p, tr, pick(2) ? ops::Edge::Start : ops::Edge::End, t);
+                        if (pick(2)) ops::moveBlock(f.p, tr, t);
+                        else ops::trimBlock(f.p, tr, pick(2) ? ops::Edge::Start : ops::Edge::End, t);
                     }
                     break;
                 }
@@ -289,32 +439,32 @@ private slots:
         QCOMPARE(f.p.transition(t)->type, TransitionType::Spin);
 
         // Any time over the clips works: around the cut, ending on it, inside a clip, at the very end.
-        QVERIFY(ops::moveTransition(f.p, t, 1800000));
+        QVERIFY(ops::moveBlock(f.p, t, 1800000));
         QCOMPARE(at(t), 1800000);
         QCOMPARE(sides(t), a + ">" + b);
-        QVERIFY(ops::moveTransition(f.p, t, 1500000));
+        QVERIFY(ops::moveBlock(f.p, t, 1500000));
         QCOMPARE(sides(t), a + ">" + b);
-        QVERIFY(ops::moveTransition(f.p, t, kSecond));
+        QVERIFY(ops::moveBlock(f.p, t, kSecond));
         QCOMPARE(at(t), kSecond);
         QCOMPARE(sides(t), a + ">" + a);
-        QVERIFY(ops::moveTransition(f.p, t, 0));
+        QVERIFY(ops::moveBlock(f.p, t, 0));
         QCOMPARE(sides(t), "->" + a);
-        QVERIFY(ops::moveTransition(f.p, t, 3500000));
+        QVERIFY(ops::moveBlock(f.p, t, 3500000));
         QCOMPARE(sides(t), b + ">-");
-        QVERIFY(ops::moveTransition(f.p, t, 5 * kSecond)); // empty track: back to the nearest clip
+        QVERIFY(ops::moveBlock(f.p, t, 5 * kSecond)); // empty track: back to the nearest clip
         QCOMPARE(at(t), 3500000);
-        QVERIFY(ops::moveTransition(f.p, t, 11 * kSecond));
+        QVERIFY(ops::moveBlock(f.p, t, 11 * kSecond));
         QCOMPARE(sides(t), alone + ">" + alone);
 
         // Two do not overlap: the second one stops at the first.
         const QString u = ops::addTransition(f.p, 0, TransitionType::Blur, 11200000);
         QVERIFY(at(u) >= at(t) + kSecond / 2 || at(u) + kSecond / 2 <= at(t));
-        QVERIFY(ops::trimTransition(f.p, t, ops::Edge::End, 20 * kSecond));
+        QVERIFY(ops::trimBlock(f.p, t, ops::Edge::End, 20 * kSecond));
         QVERIFY(violation(f.p).isEmpty());
 
         // It travels with its clip, and trimming the clip leaves it over the same picture.
-        QVERIFY(ops::removeTransition(f.p, u));
-        QVERIFY(ops::moveTransition(f.p, t, 11 * kSecond));
+        QVERIFY(ops::removeBlock(f.p, u));
+        QVERIFY(ops::moveBlock(f.p, t, 11 * kSecond));
         QVERIFY(ops::moveClips(f.p, {alone}, 5 * kSecond, 0));
         QCOMPARE(at(t), 16 * kSecond);
         QVERIFY(ops::trimClip(f.p, alone, ops::Edge::Start, 15500000));
@@ -328,11 +478,11 @@ private slots:
         EditorSession s;
         s.reset(f.p, {});
         s.select({a});
-        s.selectTransition("nonsense");
+        s.selectBlock("nonsense");
         QCOMPARE(s.selection().size(), 1);
-        s.selectTransition(t);
+        s.selectBlock(t);
         QVERIFY(s.selection().isEmpty());
-        s.edit("x", [&](Project& p) { return ops::removeTransition(p, t); });
+        s.edit("x", [&](Project& p) { return ops::removeBlock(p, t); });
         QVERIFY(s.selectedTransition().isEmpty());
     }
 
@@ -373,6 +523,24 @@ private slots:
             QVERIFY(back);
             QCOMPARE(back->clip(id)->transitions, f.p.clip(id)->transitions);
         }
+    }
+
+    void overlayTrackIsNeverCovered()
+    {
+        Fixture f;
+        f.add(0);
+        QCOMPARE(ops::overlayTrack(f.p, 0, kSecond), -1); // only the main track
+        const auto add = [&] { return ops::insertOnNewTrack(f.p, ops::makeTextClip(f.p, {.text = "Hi"}), 0); }; // 3 s
+        add();
+        QCOMPARE(ops::overlayTrack(f.p, kSecond, 2 * kSecond), -1);
+        QCOMPARE(ops::overlayTrack(f.p, 3 * kSecond, 4 * kSecond), 0);
+        ops::addTrack(f.p, TrackKind::Video);
+        QCOMPARE(ops::overlayTrack(f.p, kSecond, 2 * kSecond), 0);     // above the text
+        QCOMPARE(ops::overlayTrack(f.p, 3 * kSecond, 4 * kSecond), 1); // the lowest that is free
+        f.p.tracks[1].locked = true;
+        QCOMPARE(ops::overlayTrack(f.p, 3 * kSecond, 4 * kSecond), 0);
+        f.p.tracks[0].hidden = true;
+        QCOMPARE(ops::overlayTrack(f.p, 3 * kSecond, 4 * kSecond), -1);
     }
 
     void projectRoundTrip()
@@ -508,6 +676,13 @@ private slots:
         QVERIFY(hit);
         QCOMPARE(hit->asset.duration, a.duration);
         QCOMPARE(hit->thumbnail.size(), QSize(16, 9));
+        QImage clear(16, 9, QImage::Format_ARGB32);
+        clear.fill(Qt::transparent);
+        clear.setPixelColor(3, 3, Qt::red);
+        lib.storeAsset(a, clear); // stays transparent
+        const auto again = lib.findAsset(a.path, 5, 6);
+        QCOMPARE(again->thumbnail.pixelColor(0, 0).alpha(), 0);
+        QCOMPARE(again->thumbnail.pixelColor(3, 3), QColor(Qt::red));
         QVERIFY(!lib.findAsset(a.path, 5, 7)); // file changed on disk
     }
 

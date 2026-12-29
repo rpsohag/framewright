@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <type_traits>
 
 namespace fw::ops {
 namespace {
@@ -33,57 +34,81 @@ Span runAround(const Track& t, int i, Rational fps)
     return {frameNear(t.clips[first].start, fps), frameNear(t.clips[last].end(), fps)};
 }
 
-/// Keeps transitions over clips, in order and apart from each other, and stores each with the clip it now belongs to.
-void tidyTransitions(Track& track, Rational fps)
+/// Transitions and effects are blocks: they lie over the clips of a track, are stored with one, and each kind has a row in
+/// which they do not overlap. What follows is the same for both.
+template <class B> QList<B>& blocksOf(Clip& c)
+{
+    if constexpr (std::is_same_v<B, Transition>) return c.transitions;
+    else return c.effects;
+}
+template <class B> const QList<B>& blocksOf(const Clip& c) { return blocksOf<B>(const_cast<Clip&>(c)); }
+
+/// Keeps blocks over clips, in order and apart from each other, and stores each with the clip it now belongs to.
+template <class B> void tidyBlocks(Track& track, Rational fps)
 {
     struct Item {
-        Transition transition;
+        B block;
         Span span;
     };
     std::vector<Item> items;
     for (int i = 0; i < track.clips.size(); ++i) {
         auto& c = track.clips[i];
-        if (c.transitions.isEmpty()) continue;
+        if (blocksOf<B>(c).isEmpty()) continue;
         const Span run = runAround(track, i, fps);
-        for (const auto& tr : c.transitions) {
-            const auto length = std::clamp<std::int64_t>(frameNear(tr.duration, fps), 1, std::max<std::int64_t>(1, run.end - run.start));
-            const auto start = std::clamp(frameNear(std::max<TimeUs>(0, c.start + tr.offset), fps), run.start, std::max(run.start, run.end - length));
-            items.push_back({tr, {start, start + length}});
+        for (const auto& b : blocksOf<B>(c)) {
+            const auto length = std::clamp<std::int64_t>(frameNear(b.duration, fps), 1, std::max<std::int64_t>(1, run.end - run.start));
+            const auto at = frameNear(std::max<TimeUs>(0, c.start + b.offset), fps);
+            auto start = std::clamp(at, run.start, std::max(run.start, run.end - length)), end = start + length;
+            if constexpr (std::is_same_v<B, Effect>)
+                if (at < run.end && at + length > run.start) { // it loses what no longer has a picture, but stays where it is
+                    start = std::max(at, run.start);
+                    end = std::min(at + length, run.end);
+                }
+            items.push_back({b, {start, end}});
         }
-        c.transitions.clear();
+        blocksOf<B>(c).clear();
     }
     std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.span.start < b.span.start; });
     std::int64_t last = 0;
-    for (auto& [tr, span] : items) {
+    for (auto& [b, span] : items) {
         span.start = std::max(span.start, last);
         if (span.end <= span.start) continue; // squeezed out by the one before it
         last = span.end;
         const TimeUs start = frameToTime(span.start, fps), end = frameToTime(span.end, fps);
         Clip* carrier = nullptr;
-        TimeUs best = std::numeric_limits<TimeUs>::max();
-        for (auto& c : track.clips) // the clip after the cut closest to the middle of the block
-            if (c.start >= start - kSlack && c.start <= end + kSlack && std::abs(c.start * 2 - start - end) < best) {
-                best = std::abs(c.start * 2 - start - end);
-                carrier = &c;
-            }
-        // A clip that starts where the block ends is only a cut if something touches it there.
-        if (carrier && std::abs(carrier->start - end) <= kSlack && !ops::previousAdjacent(track, int(carrier - track.clips.data()))) carrier = nullptr;
-        for (auto& c : track.clips)
-            if (!carrier && start >= c.start - kSlack && start < c.end() - kSlack) carrier = &c;
+        if constexpr (std::is_same_v<B, Transition>) {
+            TimeUs best = std::numeric_limits<TimeUs>::max();
+            for (auto& c : track.clips) // the clip after the cut closest to the middle of the block
+                if (c.start >= start - kSlack && c.start <= end + kSlack && std::abs(c.start * 2 - start - end) < best) {
+                    best = std::abs(c.start * 2 - start - end);
+                    carrier = &c;
+                }
+            // A clip that starts where the block ends is only a cut if something touches it there.
+            if (carrier && std::abs(carrier->start - end) <= kSlack && !ops::previousAdjacent(track, int(carrier - track.clips.data()))) carrier = nullptr;
+            for (auto& c : track.clips)
+                if (!carrier && start >= c.start - kSlack && start < c.end() - kSlack) carrier = &c;
+        } else {
+            TimeUs most = 0;
+            for (auto& c : track.clips)
+                if (const TimeUs covered = std::min(end, c.end()) - std::max(start, c.start); covered > most) {
+                    most = covered;
+                    carrier = &c;
+                }
+        }
         if (!carrier) continue;
-        tr.offset = start - carrier->start;
-        tr.duration = end - start;
-        carrier->transitions.append(tr);
+        b.offset = start - carrier->start;
+        b.duration = end - start;
+        blocksOf<B>(*carrier).append(b);
     }
 }
 
-/// Parts of the track where a transition can lie: over clips and not over other transitions.
-std::vector<Span> freeSpans(const Track& track, const QString& ignore, Rational fps)
+/// Parts of the track where a block can lie: over clips and not over others of its kind.
+template <class B> std::vector<Span> freeSpans(const Track& track, const QString& ignore, Rational fps)
 {
     std::vector<Span> taken, out;
     for (const auto& c : track.clips)
-        for (const auto& tr : c.transitions)
-            if (tr.id != ignore) taken.push_back({frameNear(c.start + tr.offset, fps), frameNear(c.start + tr.offset + tr.duration, fps)});
+        for (const auto& b : blocksOf<B>(c))
+            if (b.id != ignore) taken.push_back({frameNear(c.start + b.offset, fps), frameNear(c.start + b.offset + b.duration, fps)});
     std::sort(taken.begin(), taken.end(), [](const Span& a, const Span& b) { return a.start < b.start; });
     for (int i = 0; i < track.clips.size(); ++i) {
         if (ops::previousAdjacent(track, i)) continue; // same run as the clip before
@@ -98,13 +123,13 @@ std::vector<Span> freeSpans(const Track& track, const QString& ignore, Rational 
     return out;
 }
 
-/// Puts a transition where it fits closest to `want`, shortening it only if there is no room for all of it.
-bool place(Track& track, Transition tr, TimeUs want, Rational fps)
+/// Puts a block where it fits closest to `want`, shortening it only if there is no room for all of it.
+template <class B> bool place(Track& track, B block, TimeUs want, Rational fps)
 {
-    const auto spans = freeSpans(track, tr.id, fps);
+    const auto spans = freeSpans<B>(track, block.id, fps);
     if (spans.empty()) return false;
     const auto wanted = frameNear(std::max<TimeUs>(0, want), fps);
-    auto length = std::max<std::int64_t>(1, frameNear(tr.duration, fps));
+    auto length = std::max<std::int64_t>(1, frameNear(block.duration, fps));
     std::int64_t longest = 0;
     for (const auto& s : spans) longest = std::max(longest, s.end - s.start);
     length = std::min(length, longest);
@@ -114,17 +139,31 @@ bool place(Track& track, Transition tr, TimeUs want, Rational fps)
         const auto at = std::clamp(wanted, s.start, s.end - length);
         if (best < 0 || std::abs(at - wanted) < std::abs(best - wanted)) best = at;
     }
-    for (auto& c : track.clips) c.transitions.removeIf([&](const Transition& t) { return t.id == tr.id; });
+    for (auto& c : track.clips) blocksOf<B>(c).removeIf([&](const B& b) { return b.id == block.id; });
     const TimeUs start = frameToTime(best, fps);
     for (auto& c : track.clips)
         if (start >= c.start - kSlack && start < c.end() - kSlack) {
-            tr.offset = start - c.start;
-            tr.duration = frameToTime(best + length, fps) - start;
-            c.transitions.append(tr);
+            block.offset = start - c.start;
+            block.duration = frameToTime(best + length, fps) - start;
+            blocksOf<B>(c).append(block);
             break;
         }
-    tidyTransitions(track, fps);
+    tidyBlocks<B>(track, fps);
     return true;
+}
+
+template <class B> bool trimOn(Track& track, B block, TimeUs start, ops::Edge edge, TimeUs to, Rational fps)
+{
+    auto a = frameNear(start, fps), b = frameNear(start + block.duration, fps);
+    const auto target = frameNear(std::max<TimeUs>(0, to), fps);
+    for (const auto& s : freeSpans<B>(track, block.id, fps)) {
+        if (a < s.start || a >= s.end) continue;
+        if (edge == ops::Edge::Start) a = std::clamp(target, s.start, b - 1);
+        else b = std::clamp(target, a + 1, std::max(a + 1, s.end));
+        block.duration = frameToTime(b, fps) - frameToTime(a, fps);
+        return place(track, block, frameToTime(a, fps), fps);
+    }
+    return false;
 }
 
 /// Sorts the clips and aligns their edges to frames, so that touching clips share exactly the same time.
@@ -136,7 +175,8 @@ void tidy(Track& t, Rational fps)
         c.start = start;
     }
     std::sort(t.clips.begin(), t.clips.end(), [](const Clip& a, const Clip& b) { return a.start < b.start; });
-    tidyTransitions(t, fps);
+    tidyBlocks<Transition>(t, fps);
+    tidyBlocks<Effect>(t, fps);
 }
 
 void tidy(Project& p)
@@ -244,6 +284,14 @@ QString insertOnNewTrack(Project& p, Clip clip, TimeUs start)
     return insertClip(p, std::move(clip), p.trackIndex(trackId), start);
 }
 
+int overlayTrack(const Project& p, TimeUs start, TimeUs end)
+{
+    int found = -1;
+    for (int i = 0; i < mainVideoTrack(p) && isFree(p.tracks[i], start, end); ++i)
+        if (!p.tracks[i].locked && !p.tracks[i].hidden) found = i;
+    return found;
+}
+
 QString addClipAt(Project& p, Clip clip, TimeUs playhead)
 {
     playhead = std::max<TimeUs>(0, roundToFrame(playhead, p.fps));
@@ -343,6 +391,8 @@ bool trimClip(Project& p, const QString& id, Edge edge, TimeUs to)
         if (bounded) c.sourceIn = std::max<TimeUs>(0, c.sourceIn + shift);
         for (auto& tr : c.transitions)
             if (tr.offset > 0) tr.offset -= shift; // stays over the same picture; one on the cut follows the cut
+        for (auto& e : c.effects)
+            if (e.offset > 0) e.offset -= shift;
     } else {
         TimeUs hi = c.start + maxDuration(p, c);
         hi = std::max(roundToFrame(hi, p.fps), c.end()); // never shrink a clip that is being extended
@@ -376,6 +426,7 @@ bool splitClips(Project& p, const QSet<QString>& ids, TimeUs t)
             const auto* a = p.asset(left.assetId);
             if (left.type == ClipType::Media && a && a->kind != MediaKind::Image) right.sourceIn += t - left.start;
             right.transitions.clear(); // tidy() hands over the ones that now lie in the right half
+            right.effects.clear();
             right.fadeIn = 0;
             left.duration = t - left.start;
             left.fadeOut = 0;
@@ -445,6 +496,7 @@ QSet<QString> pasteClips(Project& p, const std::vector<CopiedClip>& clips, TimeU
         Clip c = item.clip;
         c.id = newId();
         for (auto& tr : c.transitions) tr.id = newId();
+        for (auto& e : c.effects) e.id = newId();
         QString id = insertClip(p, c, ti, at + (item.clip.start - first));
         if (id.isEmpty()) id = insertOnNewTrack(p, c, at + (item.clip.start - first)); // the original track is locked
         if (!id.isEmpty()) out.insert(id);
@@ -471,6 +523,7 @@ bool detachAudio(Project& p, const QString& id)
     Clip audio = *c;
     audio.id = newId();
     audio.transitions.clear();
+    audio.effects.clear();
     audio.muted = false;
     c->muted = true;
     // insertClip() files clips by asset kind; a detached clip is the one case of a video asset on an audio track.
@@ -517,61 +570,98 @@ QString addTransitionAtCut(Project& p, const QString& clipId, TransitionType typ
     return addTransition(p, p.trackIndexOfClip(clipId), type, c->start);
 }
 
-namespace {
-/// The track of a transition if it may be changed, else null.
-Track* editableTrack(Project& p, const QString& id, const Clip** carrier, const Transition** tr)
+QString addEffect(Project& p, int trackIndex, EffectType type, TimeUs start, TimeUs duration)
 {
-    *tr = p.transition(id, carrier);
-    if (!*tr) return nullptr;
-    auto& track = p.tracks[p.trackIndexOfClip((*carrier)->id)];
+    const auto* info = effectInfo(type);
+    if (!info || trackIndex < 0 || trackIndex >= p.tracks.size()) return {};
+    auto& track = p.tracks[trackIndex];
+    if (track.locked || track.kind != TrackKind::Video) return {};
+    // It is better to get a shorter one here than a whole one far away.
+    const auto wanted = frameNear(std::max<TimeUs>(0, start), p.fps);
+    const Span* nearest = nullptr;
+    std::int64_t distance = 0;
+    const auto spans = freeSpans<Effect>(track, {}, p.fps);
+    for (const auto& s : spans) {
+        const auto d = std::max<std::int64_t>({0, s.start - wanted, wanted - s.end + 1});
+        if (nearest && d >= distance) continue;
+        nearest = &s;
+        distance = d;
+    }
+    if (!nearest) return {};
+    const auto length = std::clamp<std::int64_t>(frameNear(duration, p.fps), 1, nearest->end - nearest->start);
+    const auto at = std::clamp(wanted, nearest->start, nearest->end - length);
+    const TimeUs from = frameToTime(at, p.fps);
+    const Effect e{.id = newId(), .type = type, .amount = info->amount, .duration = frameToTime(at + length, p.fps) - from};
+    return place(track, e, from, p.fps) ? e.id : QString();
+}
+
+namespace {
+/// The track of a block if it may be changed, else null.
+Track* editableTrack(Project& p, const Block& b)
+{
+    if (!b) return nullptr;
+    auto& track = p.tracks[p.trackIndexOfClip(b.clip->id)];
     return track.locked ? nullptr : &track;
+}
+Effect* editableEffect(Project& p, const QString& id)
+{
+    const auto b = p.block(id);
+    if (!b.effect || !editableTrack(p, b)) return nullptr;
+    for (auto& e : p.clip(b.clip->id)->effects)
+        if (e.id == id) return &e;
+    return nullptr;
 }
 } // namespace
 
-bool moveTransition(Project& p, const QString& id, TimeUs start)
+bool moveBlock(Project& p, const QString& id, TimeUs start)
 {
-    const Clip* c = nullptr;
-    const Transition* tr = nullptr;
-    auto* track = editableTrack(p, id, &c, &tr);
-    return track && place(*track, Transition(*tr), start, p.fps);
+    const auto b = p.block(id);
+    auto* track = editableTrack(p, b);
+    if (!track) return false;
+    return b.effect ? place(*track, Effect(*b.effect), start, p.fps) : place(*track, Transition(*b.transition), start, p.fps);
 }
 
-bool trimTransition(Project& p, const QString& id, Edge edge, TimeUs to)
+bool trimBlock(Project& p, const QString& id, Edge edge, TimeUs to)
 {
-    const Clip* c = nullptr;
-    const Transition* found = nullptr;
-    auto* track = editableTrack(p, id, &c, &found);
+    const auto b = p.block(id);
+    auto* track = editableTrack(p, b);
     if (!track) return false;
-    Transition tr = *found;
-    auto a = frameNear(c->start + tr.offset, p.fps), b = frameNear(c->start + tr.offset + tr.duration, p.fps);
-    const auto target = frameNear(std::max<TimeUs>(0, to), p.fps);
-    for (const auto& s : freeSpans(*track, id, p.fps)) {
-        if (a < s.start || a >= s.end) continue;
-        if (edge == Edge::Start) a = std::clamp(target, s.start, b - 1);
-        else b = std::clamp(target, a + 1, std::max(a + 1, s.end));
-        tr.duration = frameToTime(b, p.fps) - frameToTime(a, p.fps);
-        return place(*track, tr, frameToTime(a, p.fps), p.fps);
-    }
-    return false;
+    return b.effect ? trimOn(*track, Effect(*b.effect), b.start, edge, to, p.fps) : trimOn(*track, Transition(*b.transition), b.start, edge, to, p.fps);
+}
+
+bool removeBlock(Project& p, const QString& id)
+{
+    const auto b = p.block(id);
+    if (!editableTrack(p, b)) return false;
+    auto* c = p.clip(b.clip->id);
+    return c->transitions.removeIf([&](const Transition& t) { return t.id == id; }) + c->effects.removeIf([&](const Effect& e) { return e.id == id; }) > 0;
 }
 
 bool setTransitionType(Project& p, const QString& id, TransitionType type)
 {
-    if (type == TransitionType::None) return removeTransition(p, id);
-    const Clip* c = nullptr;
-    const Transition* tr = nullptr;
-    if (!editableTrack(p, id, &c, &tr)) return false;
-    for (auto& own : p.clip(c->id)->transitions)
+    if (type == TransitionType::None) return removeBlock(p, id);
+    const auto b = p.block(id);
+    if (!b.transition || !editableTrack(p, b)) return false;
+    for (auto& own : p.clip(b.clip->id)->transitions)
         if (own.id == id) own.type = type;
     return true;
 }
 
-bool removeTransition(Project& p, const QString& id)
+bool setEffectType(Project& p, const QString& id, EffectType type)
 {
-    const Clip* c = nullptr;
-    const Transition* tr = nullptr;
-    if (!editableTrack(p, id, &c, &tr)) return false;
-    return p.clip(c->id)->transitions.removeIf([&](const Transition& t) { return t.id == id; }) > 0;
+    auto* e = editableEffect(p, id);
+    const auto* info = effectInfo(type);
+    if (!e || !info || e->type == type) return false;
+    e->type = type;
+    e->amount = info->amount; // the old one meant something else
+    return true;
+}
+
+bool setEffectAmount(Project& p, const QString& id, double amount)
+{
+    auto* e = editableEffect(p, id);
+    if (e) e->amount = std::clamp(amount, 0.0, 1.0);
+    return e;
 }
 
 const Clip* nextAdjacent(const Track& track, int index)

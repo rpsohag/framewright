@@ -7,7 +7,9 @@
 
 #include <QDir>
 #include <QHBoxLayout>
+#include <QDropEvent>
 #include <QMenu>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QSettings>
@@ -26,6 +28,7 @@ PreviewSurface::PreviewSurface(Controller* c, QWidget* parent) : QWidget(parent)
     setAttribute(Qt::WA_NoSystemBackground);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMouseTracking(true);
+    setAcceptDrops(true);
     setMinimumSize(160, 90);
 }
 
@@ -151,6 +154,33 @@ void PreviewSurface::mouseReleaseEvent(QMouseEvent*)
 void PreviewSurface::mouseDoubleClickEvent(QMouseEvent*)
 {
     if (const auto* c = m_c->selectedClip(); c && c->type == ClipType::Text) emit m_c->editTextRequested();
+}
+
+void PreviewSurface::dragEnterEvent(QDragEnterEvent* e)
+{
+    if (e->mimeData()->hasFormat(mime::kSticker) || e->mimeData()->hasFormat(mime::kEffect)) e->acceptProposedAction();
+    else e->ignore(); // files are for the window
+}
+
+void PreviewSurface::dropEvent(QDropEvent* e)
+{
+    if (e->mimeData()->hasFormat(mime::kEffect)) {
+        e->acceptProposedAction();
+        const auto type = EffectType(e->mimeData()->data(mime::kEffect).toInt());
+        if (const auto* c = clipAt(e->position())) {
+            m_c->placeEffect(type, m_c->session.project().trackIndexOfClip(c->id), m_c->playhead());
+        } else {
+            m_c->session.select({}); // what can be seen, not what happens to be selected
+            m_c->applyEffect(type);
+        }
+        return;
+    }
+    const QRectF pic = picture();
+    const QPointF at((e->position().x() - pic.left()) / pic.width() - 0.5, (e->position().y() - pic.top()) / pic.height() - 0.5);
+    e->acceptProposedAction();
+    m_c->engine.pause();
+    m_c->addSticker(QString::fromUtf8(e->mimeData()->data(mime::kSticker)),
+                    Controller::Placement{.start = m_c->playhead(), .automatic = true, .position = QPointF(std::clamp(at.x(), -0.5, 0.5), std::clamp(at.y(), -0.5, 0.5))});
 }
 
 PreviewPanel::PreviewPanel(Controller* c, QAction* importAction, QWidget* parent) : QFrame(parent), m_c(c)

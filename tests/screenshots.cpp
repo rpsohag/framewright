@@ -103,9 +103,20 @@ int main(int argc, char** argv)
     c.engine.seek(kSecond);
     c.addTextClip(0);
     shoot(w, out + "3-text.png");
+    w.findChild<SidePanel*>()->showPage(SidePanel::Stickers);
+    c.addSticker("subscribe", Controller::Placement{.start = kSecond, .automatic = true, .position = QPointF(0, 0.33)});
+    c.addSticker("in-love", Controller::Placement{.start = kSecond, .automatic = true, .position = QPointF(0.3, -0.2)});
+    QTest::qWait(1500);
+    shoot(w, out + "3b-stickers.png");
+    w.findChild<SidePanel*>()->showPage(SidePanel::Effects);
+    c.placeEffect(EffectType::NextPage, c.session.project().trackIndexOfClip(clipOf(0)), 4 * kSecond);
+    c.placeEffect(EffectType::HeartDrift, c.session.project().trackIndexOfClip(clipOf(0)), kSecond / 2);
+    QTest::qWait(3000); // the previews are made on first use
+    shoot(w, out + "3c-effects.png");
     c.session.select({});
     w.resize(1000, 640);
     shoot(w, out + "4-small.png");
+    w.findChild<SidePanel*>()->showPage(SidePanel::Text);
     c.engine.seek(3 * kSecond);
     c.actions.playerWindow->trigger();
     for (auto* top : QApplication::topLevelWidgets())

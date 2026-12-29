@@ -71,8 +71,9 @@ private:
     bool upload(Source& s, const AVFrame* f);
     bool uploadHardware(GpuPicture& pic, const AVFrame* f);
     bool uploadSoftware(Source& s, const AVFrame* f);
-    bool uploadImage(GpuPicture& pic, const QImage& img, GpuPicture::Kind kind);
-    bool ensureTexture(ComPtr<ID3D11Texture2D>& tex, ComPtr<ID3D11ShaderResourceView>& srv, int w, int h, DXGI_FORMAT format);
+    /// With `scalable`, smaller versions are made too, so that a large picture stays smooth when it is shown small.
+    bool uploadImage(GpuPicture& pic, const QImage& img, GpuPicture::Kind kind, bool scalable = false);
+    bool ensureTexture(ComPtr<ID3D11Texture2D>& tex, ComPtr<ID3D11ShaderResourceView>& srv, int w, int h, DXGI_FORMAT format, bool scalable = false);
 
     D3DDevice m_d3d;
     std::unordered_map<QString, Source> m_sources;

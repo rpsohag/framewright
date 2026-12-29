@@ -14,6 +14,7 @@ enum class Edge { Start, End };
 
 inline constexpr TimeUs kDefaultStillDuration = 5 * kSecond;
 inline constexpr TimeUs kDefaultTransition = kSecond / 2;
+inline constexpr TimeUs kDefaultEffect = 3 * kSecond;
 
 /// Start closest to `want` at which `duration` fits on the track without touching other clips.
 [[nodiscard]] TimeUs nearestFreeStart(const Track& track, TimeUs want, TimeUs duration, const QSet<QString>& ignore = {});
@@ -32,6 +33,8 @@ QString insertClip(Project& p, Clip clip, int trackIndex, TimeUs start);
 /// Picks a sensible track: video goes to the main (lowest) video track at the playhead, or after its last clip when the
 /// playhead is occupied; audio and text go to the first track with room at the playhead, or a new one.
 QString addClipAt(Project& p, Clip clip, TimeUs playhead);
+/// The lowest video track above the main one where a clip put there would not be covered or in the way; -1 if there is none.
+[[nodiscard]] int overlayTrack(const Project& p, TimeUs start, TimeUs end);
 /// Adds a track of the clip's kind (on top for video, at the bottom for audio) and puts the clip there.
 QString insertOnNewTrack(Project& p, Clip clip, TimeUs start);
 
@@ -72,10 +75,16 @@ struct TransitionSides {
 QString addTransition(Project& p, int trackIndex, TransitionType type, TimeUs start, TimeUs duration = kDefaultTransition);
 /// Starts it on the cut before a clip, or changes the kind of the one already there.
 QString addTransitionAtCut(Project& p, const QString& clipId, TransitionType type);
-bool moveTransition(Project& p, const QString& id, TimeUs start);
-bool trimTransition(Project& p, const QString& id, Edge edge, TimeUs to);
 bool setTransitionType(Project& p, const QString& id, TransitionType type);
-bool removeTransition(Project& p, const QString& id);
+/// Effects lie over the clips of a video track in the same way, in a row of their own. A new one is made shorter if there is
+/// not enough room for it near `start`.
+QString addEffect(Project& p, int trackIndex, EffectType type, TimeUs start, TimeUs duration = kDefaultEffect);
+bool setEffectType(Project& p, const QString& id, EffectType type);
+bool setEffectAmount(Project& p, const QString& id, double amount);
+/// For transitions and effects.
+bool moveBlock(Project& p, const QString& id, TimeUs start);
+bool trimBlock(Project& p, const QString& id, Edge edge, TimeUs to);
+bool removeBlock(Project& p, const QString& id);
 /// The clip after the cut closest to `t`: one that another clip touches, on an unlocked video track. Empty if there is none.
 [[nodiscard]] QString nearestCut(const Project& p, TimeUs t);
 /// The clip right after this one on its track with no gap, or null.

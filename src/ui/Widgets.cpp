@@ -78,6 +78,14 @@ void SliderRow::setValue(double v)
     if (std::abs(m_spin->value() - v) > std::pow(10.0, -m_range.decimals) / 2) m_spin->setValue(v);
 }
 
+void SliderRow::setMeaning(const QString& label, double fallback)
+{
+    m_label->setText(label);
+    m_slider->setAccessibleName(label);
+    m_spin->setAccessibleName(label);
+    m_range.fallback = fallback;
+}
+
 void SliderRow::edited(double v)
 {
     setValue(v);

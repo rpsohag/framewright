@@ -42,7 +42,9 @@ SourceCache::Source& SourceCache::ensure(const Project&, const Clip& c, const Me
         s.pending = std::async(std::launch::async, [path = a.path, kind = a.kind, device = m_d3d.software ? nullptr : m_d3d.device, sourceTime] {
             Loaded r;
             if (kind == MediaKind::Image) {
+                // Premultiplied, or the colour of transparent pixels would show at the edges when scaling.
                 r.image = MediaProbe::loadImage(path, &r.error);
+                if (!r.image.isNull()) r.image = std::move(r.image).convertToFormat(QImage::Format_ARGB32_Premultiplied);
             } else {
                 r.decoder = VideoDecoder::open(path, device.Get(), &r.error);
                 if (r.decoder) (void)r.decoder->frameAt(sourceTime); // have the first picture ready
@@ -70,7 +72,7 @@ const GpuPicture* SourceCache::media(const Project& p, const Clip& c, TimeUs sou
         Loaded r = s.pending.get();
         if (r.decoder) {
             s.decoder = std::move(r.decoder);
-        } else if (r.image.isNull() || !uploadImage(s.picture, r.image, GpuPicture::Kind::Straight)) {
+        } else if (r.image.isNull() || !uploadImage(s.picture, r.image, GpuPicture::Kind::Premultiplied, true)) {
             s.failed = true;
             reportOnce(a->path, r.error);
         }
@@ -129,7 +131,7 @@ void SourceCache::nextFrame()
     });
 }
 
-bool SourceCache::ensureTexture(ComPtr<ID3D11Texture2D>& tex, ComPtr<ID3D11ShaderResourceView>& srv, int w, int h, DXGI_FORMAT format)
+bool SourceCache::ensureTexture(ComPtr<ID3D11Texture2D>& tex, ComPtr<ID3D11ShaderResourceView>& srv, int w, int h, DXGI_FORMAT format, bool scalable)
 {
     if (tex) {
         D3D11_TEXTURE2D_DESC d{};
@@ -145,16 +147,22 @@ bool SourceCache::ensureTexture(ComPtr<ID3D11Texture2D>& tex, ComPtr<ID3D11Shade
     d.Format = format;
     d.SampleDesc.Count = 1;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (scalable) {
+        d.MipLevels = 0; // all sizes
+        d.BindFlags |= D3D11_BIND_RENDER_TARGET;
+        d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+    }
     HRESULT hr = m_d3d.device->CreateTexture2D(&d, nullptr, &tex);
     if (SUCCEEDED(hr) && format != DXGI_FORMAT_NV12 && format != DXGI_FORMAT_P010) hr = m_d3d.device->CreateShaderResourceView(tex.Get(), nullptr, &srv);
     if (FAILED(hr)) qCWarning(lcRender) << "Source texture" << w << "x" << h << "format" << int(format) << hresultString(hr);
     return SUCCEEDED(hr);
 }
 
-bool SourceCache::uploadImage(GpuPicture& pic, const QImage& img, GpuPicture::Kind kind)
+bool SourceCache::uploadImage(GpuPicture& pic, const QImage& img, GpuPicture::Kind kind, bool scalable)
 {
-    if (img.isNull() || !ensureTexture(pic.tex0, pic.srv0, img.width(), img.height(), DXGI_FORMAT_B8G8R8A8_UNORM)) return false;
+    if (img.isNull() || !ensureTexture(pic.tex0, pic.srv0, img.width(), img.height(), DXGI_FORMAT_B8G8R8A8_UNORM, scalable)) return false;
     m_d3d.context->UpdateSubresource(pic.tex0.Get(), 0, nullptr, img.constBits(), UINT(img.bytesPerLine()), 0);
+    if (scalable) m_d3d.context->GenerateMips(pic.srv0.Get());
     pic.kind = kind;
     pic.width = img.width();
     pic.height = img.height();

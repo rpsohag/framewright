@@ -8,8 +8,12 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <cmath>
 
 namespace fw {
+namespace {
+constexpr double kStickerSize = 0.32; ///< of the shorter side of the canvas
+} // namespace
 
 Controller::Controller(QObject* parent)
     : QObject(parent), library(std::make_shared<LibraryStore>()), media(library), autosave(&session)
@@ -47,7 +51,7 @@ Controller::Controller(QObject* parent)
         m_soundPlacements.remove(id);
         emit notify(Level::Error, message.toHtmlEscaped());
     });
-    connect(&session, &EditorSession::assetsChanged, this, &Controller::restoreSounds);
+    connect(&session, &EditorSession::assetsChanged, this, &Controller::restoreLibraryFiles);
     connect(&engine, &PlaybackEngine::warning, this, [this](const QString& m) { emit notify(Level::Warning, m.toHtmlEscaped()); });
     connect(&engine, &PlaybackEngine::fatalError, this, [this](const QString& m) { emit notify(Level::Error, m.toHtmlEscaped()); });
     connect(&engine, &PlaybackEngine::playingChanged, this, [this](bool playing) {
@@ -131,8 +135,8 @@ void Controller::createActions()
     A.trimLeft = make("trim-left", "Trim start to playhead", {QKeySequence(Qt::Key_Q)}, [=] { trimTo(ops::Edge::Start); });
     A.trimRight = make("trim-right", "Trim end to playhead", {QKeySequence(Qt::Key_W)}, [=] { trimTo(ops::Edge::End); });
     A.remove = make("delete", "Delete", {QKeySequence(Qt::Key_Delete), QKeySequence(Qt::Key_Backspace)}, [this] {
-        if (const QString id = session.selectedTransition(); !id.isEmpty()) {
-            session.edit("Remove transition", [&](Project& p) { return ops::removeTransition(p, id); });
+        if (const QString id = session.selectedBlock(); !id.isEmpty()) {
+            session.edit(session.selectedEffect().isEmpty() ? "Remove transition" : "Remove effect", [&](Project& p) { return ops::removeBlock(p, id); });
             return;
         }
         const auto ids = session.selection();
@@ -189,7 +193,7 @@ void Controller::updateActions()
     for (auto* a : {A.cut, A.copy, A.duplicate, A.remove, A.rippleDelete, A.deselect}) a->setEnabled(any);
     for (auto* a : {A.split, A.trimLeft, A.trimRight, A.selectAll, A.playPause, A.previousFrame, A.nextFrame, A.back, A.forward, A.toStart, A.toEnd, A.zoomFit, A.playFullScreen, A.playerWindow})
         a->setEnabled(content);
-    if (!session.selectedTransition().isEmpty())
+    if (!session.selectedBlock().isEmpty())
         for (auto* a : {A.remove, A.deselect}) a->setEnabled(true);
     A.paste->setEnabled(!m_clipboard.empty());
     A.normalize->setEnabled(std::any_of(session.selection().cbegin(), session.selection().cend(), [this](const QString& id) {
@@ -277,10 +281,28 @@ void Controller::addSound(const QString& soundId, const std::optional<Placement>
     sounds.prepare(soundId);
 }
 
-void Controller::restoreSounds()
+void Controller::addSticker(const QString& stickerId, const std::optional<Placement>& where)
 {
-    for (const auto& a : session.project().assets)
-        if (const auto* s = a.missing ? SoundLibrary::fromPath(a.path) : nullptr) sounds.prepare(s->id);
+    const auto* s = StickerLibrary::find(stickerId);
+    if (!s) return;
+    if (const QString error = StickerLibrary::create(*s); !error.isEmpty()) {
+        emit notify(Level::Error, error.toHtmlEscaped());
+        return;
+    }
+    importFiles({StickerLibrary::filePath(*s)}, where.value_or(Placement{.start = playhead(), .automatic = true}));
+}
+
+void Controller::restoreLibraryFiles()
+{
+    const auto assets = session.project().assets;
+    for (const auto& a : assets) {
+        if (!a.missing) continue;
+        if (const auto* s = SoundLibrary::fromPath(a.path)) sounds.prepare(s->id);
+        const auto* sticker = StickerLibrary::fromPath(a.path);
+        if (!sticker || m_relinks.key(a.id).size()) continue; // or it is on its way
+        if (const QString error = StickerLibrary::create(*sticker); error.isEmpty()) relink(a.id, StickerLibrary::filePath(*sticker));
+        else emit notify(Level::Error, error.toHtmlEscaped());
+    }
 }
 
 void Controller::normalizeSelection()
@@ -320,7 +342,20 @@ QString Controller::insertAsset(Project& p, const MediaAsset& a, const Placement
     });
     const Project untouched;
     if (!hasVideo && p.width == untouched.width && p.height == untouched.height && p.fps == untouched.fps) ops::adoptFormat(p, a);
-    const Clip clip = ops::makeAssetClip(p, a);
+    Clip clip = ops::makeAssetClip(p, a);
+    if (where.position) {
+        clip.posX = where.position->x();
+        clip.posY = where.position->y();
+    }
+    if (StickerLibrary::fromPath(a.path)) {
+        // All about equally large, whatever their shape, and over the video instead of after it.
+        const QSizeF fitted = QSizeF(a.width, a.height).scaled(p.width, p.height, Qt::KeepAspectRatio);
+        clip.scale = std::min(1.0, kStickerSize * std::min(p.width, p.height) / std::sqrt(std::max(1.0, fitted.width() * fitted.height())));
+        if (where.automatic) {
+            const int over = ops::overlayTrack(p, where.start, where.start + clip.duration);
+            return over >= 0 ? ops::insertClip(p, clip, over, where.start) : ops::insertOnNewTrack(p, clip, where.start);
+        }
+    }
     if (where.automatic) return ops::addClipAt(p, clip, where.start);
     const int track = p.trackIndex(where.trackId);
     if (track >= 0)
@@ -408,6 +443,81 @@ void Controller::addTextClip(int preset, const std::optional<Placement>& where)
     emit editTextRequested();
 }
 
+QStringList Controller::effectTargets() const
+{
+    const auto& p = session.project();
+    const auto usable = [&](const Track& t, const Clip& c) { return t.kind == TrackKind::Video && !t.locked && clipHasVideo(p, c); };
+    QStringList out;
+    if (!session.selection().isEmpty()) {
+        for (const auto& t : p.tracks)
+            for (const auto& c : t.clips)
+                if (session.selection().contains(c.id) && usable(t, c)) out.append(c.id);
+        return out;
+    }
+    // Stickers and words lie on top, but it is the video that is meant.
+    QString other;
+    for (const auto& t : p.tracks) {
+        if (t.hidden) continue;
+        for (const auto& c : t.clips) {
+            if (!usable(t, c) || playhead() < c.start || playhead() >= c.end()) continue;
+            const auto* a = p.asset(c.assetId);
+            if (c.type == ClipType::Media && a && !StickerLibrary::fromPath(a->path)) return {c.id};
+            if (other.isEmpty()) other = c.id;
+        }
+    }
+    return other.isEmpty() ? QStringList{} : QStringList{other};
+}
+
+void Controller::applyEffect(EffectType type)
+{
+    const auto targets = effectTargets();
+    if (targets.isEmpty()) {
+        emit notify(Level::Info, session.project().isEmpty() ? "Put a video or picture on the timeline first. Effects go over the clips, for as long as you want."
+                                 : session.selection().isEmpty() ? "Move the playhead over a clip, or drag the effect to the timeline."
+                                                                 : "Effects change the picture. Select a video, picture, sticker or text on a track that is not locked.");
+        return;
+    }
+    QStringList added;
+    session.edit(QStringLiteral("Effect"), [&](Project& p) {
+        bool changed = false;
+        for (const auto& id : targets) {
+            const auto& c = *p.clip(id);
+            const int track = p.trackIndexOfClip(id);
+            const TimeUs start = playhead() >= c.start && playhead() < c.end() ? playhead() : c.start;
+            if (const auto there = effectAt(p.tracks[track], start)) {
+                added.append(there.effect->id);
+                changed |= ops::setEffectType(p, added.last(), type);
+            } else if (const QString effect = ops::addEffect(p, track, type, start); !effect.isEmpty()) {
+                added.append(effect);
+                changed = true;
+            }
+        }
+        return changed;
+    });
+    if (added.size() == 1) session.selectBlock(added.first());
+}
+
+void Controller::placeEffect(EffectType type, int trackIndex, TimeUs start)
+{
+    const auto& tracks = session.project().tracks;
+    if (trackIndex < 0 || trackIndex >= tracks.size()) return;
+    if (const auto there = effectAt(tracks[trackIndex], start)) {
+        setEffectType(there.effect->id, type);
+        return;
+    }
+    QString id;
+    session.edit("Effect", [&](Project& p) { return !(id = ops::addEffect(p, trackIndex, type, start)).isEmpty(); });
+    if (id.isEmpty()) emit notify(Level::Info, "There is no room for an effect on this track.");
+    else session.selectBlock(id);
+}
+
+void Controller::setEffectType(const QString& effectId, EffectType type)
+{
+    const QString id = effectId; // the edit replaces the project it may come from
+    session.edit("Effect", [&](Project& p) { return ops::setEffectType(p, id, type); });
+    session.selectBlock(id);
+}
+
 void Controller::applyTransition(TransitionType type)
 {
     const auto& project = session.project();
@@ -451,7 +561,7 @@ void Controller::applyTransition(TransitionType type)
         return !added.isEmpty();
     });
     if (added.isEmpty()) emit notify(Level::Info, "Transitions work on clips on unlocked video tracks, where there is room for them.");
-    else if (added.size() == 1) session.selectTransition(added.first());
+    else if (added.size() == 1) session.selectBlock(added.first());
 }
 
 void Controller::placeTransition(TransitionType type, int trackIndex, TimeUs start)
@@ -459,13 +569,13 @@ void Controller::placeTransition(TransitionType type, int trackIndex, TimeUs sta
     QString id;
     session.edit("Transition", [&](Project& p) { return !(id = ops::addTransition(p, trackIndex, type, start)).isEmpty(); });
     if (id.isEmpty()) emit notify(Level::Info, "There is no room for a transition on this track.");
-    else session.selectTransition(id);
+    else session.selectBlock(id);
 }
 
 void Controller::setTransitionType(const QString& id, TransitionType type)
 {
     session.edit("Transition", [&](Project& p) { return ops::setTransitionType(p, id, type); });
-    session.selectTransition(id);
+    session.selectBlock(id);
 }
 
 } // namespace fw

@@ -27,6 +27,7 @@ public:
     };
     SliderRow(const QString& label, const Range& range, QWidget* parent = nullptr);
     void setValue(double v); ///< does not emit
+    void setMeaning(const QString& label, double fallback); ///< for a row that is used for different values
     [[nodiscard]] double value() const { return m_spin->value(); }
 
 signals:

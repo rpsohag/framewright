@@ -10,7 +10,8 @@ Framewright uses these libraries as separate, replaceable DLLs. They keep their 
 | Microsoft Visual C++ runtime | from Visual Studio | Microsoft redistributable terms | included only in packages |
 
 The built-in music and sound effects are not third-party material: `src/sounds` synthesizes them, without recordings or
-samples.
+samples. Nor are the built-in stickers: they were drawn for this program in `src/stickers`. Their lettering uses the Segoe
+UI font installed with Windows; the font itself is not included.
 
 The FFmpeg build contains further libraries, for example OpenH264 (BSD-2-Clause, copyright Cisco Systems), dav1d
 (BSD-2-Clause), libvpx (BSD-3-Clause), Opus (BSD-3-Clause) and LAME (LGPL). It was configured without

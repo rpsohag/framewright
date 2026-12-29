@@ -25,6 +25,8 @@ const QHash<QByteArray, QByteArray>& glyphs()
         {"import", R"(<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/>)"},
         {"media", R"(<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 5v14M16 5v14M3.5 9.7H8M3.5 14.3H8M16 9.7h4.5M16 14.3h4.5"/>)"},
         {"text", R"(<path d="M5 7.5V5h14v2.500M12 5v14M9 19h6"/>)"},
+        {"sticker", R"(<path d="M20 13V7.500A3.500 3.500 0 0 0 16.500 4h-9A3.500 3.500 0 0 0 4 7.500v9A3.500 3.500 0 0 0 7.500 20H13zM20 13h-3.500a3.500 3.500 0 0 0-3.500 3.500V20M9 9v.8M14.500 9v.8M8.500 13q1.500 1.700 3.500 1.500"/>)"},
+        {"effect", R"(<path d="M4 20 14.500 9.500M13 4v3M11.500 5.500h3M19 10v3M17.500 11.500h3M18.500 3.500v2M17.500 4.500h2M6 5v2M5 6h2M12.500 7.500l4 4"/>)"},
         {"transition", R"(<path d="M4 6v12l7-6zM20 6v12l-7-6z"/>)"},
         {"undo", R"(<path d="M8.500 5 4 9.500 8.500 14M4.500 9.500H14a5 5 0 0 1 0 10h-3"/>)"},
         {"redo", R"(<path d="M15.500 5 20 9.500 15.500 14M19.500 9.500H10a5 5 0 0 0 0 10h3"/>)"},
@@ -163,6 +165,11 @@ QToolButton#segment { background: #24262b; color: #a3a7b2; padding: 6px 4px; }
 QToolButton#segment:hover { background: #30333a; }
 QToolButton#segment:checked { background: #3b2a23; color: #ff9a72; }
 QToolButton#segment:focus { border-color: #ff7a47; }
+
+QToolButton#chip { background: #24262b; color: #c9ccd4; padding: 2px 6px; border-radius: 10px; }
+QToolButton#chip:hover { background: #30333a; }
+QToolButton#chip:checked { background: #3b2a23; color: #ff9a72; }
+QToolButton#chip:focus { border-color: #ff7a47; }
 
 QLineEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox {
     background: #121316; border: 1px solid #33363e; border-radius: 5px; padding: 4px 7px; selection-background-color: #a9502f; min-height: 18px; }

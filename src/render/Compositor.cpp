@@ -2,13 +2,18 @@
 
 #include "core/Log.h"
 #include "render/ClipLayout.h"
+#include "render/EffectShaders.h"
 #include "render/Shaders.h"
 #include "timeline/EditOps.h"
 
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QMutex>
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <d3dcompiler.h>
+#include <thread>
 
 namespace fw {
 
@@ -38,6 +43,27 @@ void yuvMatrix(const GpuPicture& pic, float (&m)[3][4])
         for (int j = 0; j < 3; ++j) m[i][j] = float(rows[i][j]);
         m[i][3] = float(-(rows[i][0] * y0 + (rows[i][1] + rows[i][2]) * c0));
     }
+}
+
+/// Compiled once for the whole program; null if that failed.
+ComPtr<ID3DBlob> effectCode(EffectType type)
+{
+    static QMutex mutex;
+    static std::map<EffectType, ComPtr<ID3DBlob>> compiled;
+    {
+        const QMutexLocker lock(&mutex);
+        if (const auto it = compiled.find(type); it != compiled.end()) return it->second;
+    }
+    const QByteArray number = QByteArray::number(int(type));
+    const D3D_SHADER_MACRO defines[] = {{"EFFECT", number.constData()}, {nullptr, nullptr}};
+    ComPtr<ID3DBlob> code, messages;
+    const HRESULT hr = D3DCompile(kEffectSource, sizeof kEffectSource - 1, "effects.hlsl", defines, nullptr, "psEffect", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &messages);
+    if (FAILED(hr)) {
+        qCCritical(lcRender) << "Effect shader" << int(type) << (messages ? QString::fromUtf8(static_cast<const char*>(messages->GetBufferPointer())) : hresultString(hr));
+        code.Reset();
+    }
+    const QMutexLocker lock(&mutex);
+    return compiled[type] = code;
 }
 
 } // namespace
@@ -156,10 +182,61 @@ void Compositor::ensureLayers(int w, int h)
     m_layerB = RenderTarget::create(m_d3d.device.Get(), w, h);
 }
 
-void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const RenderTarget& out)
+void Compositor::prepareEffects()
+{
+    std::atomic<int> next = 1;
+    std::vector<std::jthread> workers;
+    for (unsigned i = 0; i < std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u); ++i)
+        workers.emplace_back([&next] {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            for (int type; (type = next++) < kEffectCount;) (void)effectCode(EffectType(type));
+        });
+}
+
+ID3D11PixelShader* Compositor::effectShader(EffectType type)
+{
+    const auto [it, fresh] = m_effects.try_emplace(type);
+    if (fresh)
+        if (const auto code = effectCode(type)) m_d3d.device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &it->second);
+    return it->second.Get();
+}
+
+Compositor::EffectLayers* Compositor::effectLayers(int w, int h)
+{
+    constexpr std::size_t kSizes = 4;
+    auto it = std::find_if(m_effectLayers.begin(), m_effectLayers.end(), [&](const EffectLayers& l) { return l.a.width == w && l.a.height == h; });
+    if (it == m_effectLayers.end()) {
+        if (m_effectLayers.size() >= kSizes) m_effectLayers.erase(std::min_element(m_effectLayers.begin(), m_effectLayers.end(), [](const auto& l, const auto& r) { return l.lastUsed < r.lastUsed; }));
+        EffectLayers fresh{RenderTarget::create(m_d3d.device.Get(), w, h, DXGI_FORMAT_B8G8R8A8_UNORM, true), RenderTarget::create(m_d3d.device.Get(), w, h, DXGI_FORMAT_B8G8R8A8_UNORM, true)};
+        if (!fresh.a || !fresh.b) return nullptr;
+        m_effectLayers.push_back(std::move(fresh));
+        it = m_effectLayers.end() - 1;
+    }
+    it->lastUsed = ++m_effectUse;
+    return &*it;
+}
+
+const RenderTarget& Compositor::applyEffect(const Effect& effect, double seconds, EffectLayers& layers)
+{
+    auto* shader = effectShader(effect.type);
+    if (!shader) return layers.a;
+    Params params;
+    params.adjust[0] = float(std::clamp(effect.amount, 0.0, 1.0));
+    params.misc[0] = float(std::fmod(seconds, 1000.0)); // large numbers would lose precision
+    params.misc[1] = float(layers.a.width) / float(layers.a.height);
+    params.misc[2] = 1.0f / float(layers.a.width);
+    params.misc[3] = 1.0f / float(layers.a.height);
+    const Vertex full[4] = {{-1, 1, 0, 0}, {1, 1, 1, 0}, {-1, -1, 0, 1}, {1, -1, 1, 1}};
+    m_d3d.context->GenerateMips(layers.a.srv.Get());
+    drawQuad(layers.b.rtv.Get(), layers.b.width, layers.b.height, full, params, shader, layers.a.srv.Get(), nullptr, false);
+    return layers.b;
+}
+
+void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block& effect, const RenderTarget& out)
 {
     const QSizeF canvas(out.width, out.height);
     const GpuPicture* pic = nullptr;
+    bool offline = false;
     QSizeF size = contentSize(p, c, canvas);
     Params params;
     if (c.type == ClipType::Text) {
@@ -172,20 +249,22 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Rende
             params.adjust[1] = float(c.contrast);
             params.adjust[2] = float(c.saturation);
         } else {
-            TextStyle offline;
+            offline = true;
+            TextStyle notice;
             const auto* a = p.asset(c.assetId);
-            offline.text = a && !a->missing ? QStringLiteral("Cannot show %1").arg(a->name) : QStringLiteral("Media offline\n%1").arg(p.clipLabel(c));
-            offline.size = 44;
-            offline.shadow = false;
-            offline.background = true;
-            offline.backgroundColor = QColor(120, 32, 40);
-            pic = m_sources->text(offline, canvas, 1);
-            size = text::measure(offline, canvas);
+            notice.text = a && !a->missing ? QStringLiteral("Cannot show %1").arg(a->name) : QStringLiteral("Media offline\n%1").arg(p.clipLabel(c));
+            notice.size = 44;
+            notice.shadow = false;
+            notice.background = true;
+            notice.backgroundColor = QColor(120, 32, 40);
+            pic = m_sources->text(notice, canvas, 1);
+            size = text::measure(notice, canvas);
         }
     }
     if (!pic) return;
 
-    params.adjust[3] = float(std::clamp(c.opacity, 0.0, 1.0));
+    const float opacity = float(std::clamp(c.opacity, 0.0, 1.0));
+    params.adjust[3] = opacity;
     params.mode[0] = int(pic->kind);
     params.mode[1] = pic->transfer;
     if (pic->kind == GpuPicture::Kind::Yuv) yuvMatrix(*pic, params.yuv);
@@ -195,13 +274,35 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Rende
     const QPointF corners[4] = {{-hw, -hh}, {hw, -hh}, {-hw, hh}, {hw, hh}};
     // Texture corner shown at each output corner, for sources stored rotated.
     static constexpr float uv[4][4][2] = {{{0, 0}, {1, 0}, {0, 1}, {1, 1}}, {{0, 1}, {0, 0}, {1, 1}, {1, 0}}, {{1, 1}, {0, 1}, {1, 0}, {0, 0}}, {{1, 0}, {1, 1}, {0, 0}, {0, 1}}};
+    int rotation = pic->rotation / 90 & 3;
+    ID3D11ShaderResourceView *picture = pic->srv0.Get(), *chroma = pic->srv1.Get();
+    if (effect && !offline) {
+        // The upright picture by itself, about as large as it will be shown; the effect works on that.
+        const QSizeF shown = size * c.scale, limit = canvas * 2;
+        const double shrink = std::min({1.0, limit.width() / shown.width(), limit.height() / shown.height(), 8192 / std::max(shown.width(), shown.height())});
+        const int w = std::max(8, int(std::lround(shown.width() * shrink))), h = std::max(8, int(std::lround(shown.height() * shrink)));
+        if (auto* layers = effectLayers(w, h)) {
+            Vertex full[4];
+            for (int i = 0; i < 4; ++i) full[i] = {i % 2 ? 1.0f : -1.0f, i / 2 ? -1.0f : 1.0f, uv[rotation][i][0], uv[rotation][i][1]};
+            params.adjust[3] = 1;
+            drawQuad(layers->a.rtv.Get(), w, h, full, params, m_psLayer.Get(), picture, chroma, false);
+            const auto& done = applyEffect(*effect.effect, double(t - effect.start) / kSecond, *layers);
+            m_d3d.context->GenerateMips(done.srv.Get());
+            params = {};
+            params.adjust[3] = opacity;
+            params.mode[0] = int(GpuPicture::Kind::Premultiplied);
+            picture = done.srv.Get();
+            chroma = nullptr;
+            rotation = 0;
+        }
+    }
     Vertex v[4];
     for (int i = 0; i < 4; ++i) {
         const QPointF pt = tr.map(corners[i]);
-        const auto& st = uv[pic->rotation / 90 & 3][i];
+        const auto& st = uv[rotation][i];
         v[i] = {float(pt.x() / out.width * 2 - 1), float(1 - pt.y() / out.height * 2), st[0], st[1]};
     }
-    drawQuad(out.rtv.Get(), out.width, out.height, v, params, m_psLayer.Get(), pic->srv0.Get(), pic->srv1.Get(), true);
+    drawQuad(out.rtv.Get(), out.width, out.height, v, params, m_psLayer.Get(), picture, chroma, true);
 }
 
 void Compositor::render(const Project& p, TimeUs t, const RenderTarget& out)
@@ -227,8 +328,9 @@ void Compositor::render(const Project& p, TimeUs t, const RenderTarget& out)
                     sides = ops::transitionSides(track, i, own);
                 }
         }
+        const Block effect = effectAt(track, t);
         if (!tr) {
-            if (clip) drawClip(p, *clip, t, out);
+            if (clip) drawClip(p, *clip, t, effect, out);
             continue;
         }
         ensureLayers(out.width, out.height);
@@ -236,8 +338,8 @@ void Compositor::render(const Project& p, TimeUs t, const RenderTarget& out)
         const bool same = sides.from == sides.to;
         ctx->ClearRenderTargetView(m_layerA.rtv.Get(), clear);
         ctx->ClearRenderTargetView(m_layerB.rtv.Get(), clear);
-        if (sides.from) drawClip(p, *sides.from, t, m_layerA);
-        if (sides.to && !same) drawClip(p, *sides.to, t, m_layerB);
+        if (sides.from) drawClip(p, *sides.from, t, effect, m_layerA);
+        if (sides.to && !same) drawClip(p, *sides.to, t, effect, m_layerB);
         // Half a frame in, so neither the first nor the last transition frame duplicates its neighbour.
         blendTransition(tr->type, (double(t - start) + frameDuration(p.fps) / 2.0) / double(tr->duration), m_layerA.srv.Get(), (same ? m_layerA : m_layerB).srv.Get(), out);
     }
@@ -271,6 +373,15 @@ QImage Compositor::transitionFrame(TransitionType type, double progress, const Q
     m_d3d.context->ClearRenderTargetView(out.rtv.Get(), black);
     blendTransition(type, progress, a.Get(), b.Get(), out);
     return out.toImage(m_d3d.context.Get());
+}
+
+QImage Compositor::effectFrame(const Effect& effect, double seconds, const QImage& picture)
+{
+    const QImage img = picture.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    auto* layers = effectLayers(img.width(), img.height());
+    if (!layers) return {};
+    m_d3d.context->UpdateSubresource(layers->a.texture.Get(), 0, nullptr, img.constBits(), UINT(img.bytesPerLine()), 0);
+    return applyEffect(effect, seconds, *layers).toImage(m_d3d.context.Get());
 }
 
 void Compositor::prefetch(const Project& p, TimeUs t)

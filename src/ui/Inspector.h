@@ -38,6 +38,8 @@ private:
     void buildText();
     void buildTransform();
     void buildAdjust();
+    void buildEffects();
+    void refreshEffect(const Block& b);
     void buildAudio();
     void buildTransition();
     /// Slider bound to one clip property.
@@ -53,7 +55,7 @@ private:
     Controller* m_c;
     QVBoxLayout* m_body;
     QLabel *m_title, *m_subtitle;
-    QWidget *m_projectBox, *m_textBox, *m_transformBox, *m_adjustBox, *m_audioBox, *m_transitionBox;
+    QWidget *m_projectBox, *m_textBox, *m_transformBox, *m_adjustBox, *m_audioBox, *m_transitionBox, *m_effectBox;
 
     QSpinBox *m_width, *m_height;
     CalmComboBox* m_fps;
@@ -71,6 +73,8 @@ private:
     SliderRow *m_brightness, *m_contrast, *m_saturation;
     SliderRow *m_volume, *m_fadeIn, *m_fadeOut, *m_balance, *m_bass, *m_voice, *m_treble;
     QCheckBox *m_mute, *m_duck;
+    CalmComboBox* m_effect;
+    SliderRow *m_effectAmount, *m_effectDuration;
     CalmComboBox* m_transition;
     SliderRow* m_transitionDuration;
     QLabel* m_transitionHint;

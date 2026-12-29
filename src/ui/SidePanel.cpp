@@ -4,123 +4,24 @@
 #include "render/TransitionPreviews.h"
 #include "ui/AudioPage.h"
 #include "ui/Controller.h"
+#include "ui/EffectPage.h"
 #include "ui/MediaBin.h"
+#include "ui/PresetTile.h"
+#include "ui/StickerPage.h"
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
 
-#include <QApplication>
 #include <QButtonGroup>
-#include <QDrag>
-#include <QMimeData>
-#include <QMouseEvent>
 #include <QPainter>
 #include <QFuture>
-#include <QPainterPath>
 #include <QPromise>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QThreadPool>
-#include <QTimer>
 #include <QVBoxLayout>
-#include <functional>
 
 namespace fw {
 namespace {
-
-/// A tile that can be clicked to apply or dragged to the timeline.
-class Tile : public QAbstractButton {
-public:
-    Tile(const QString& name, QString mimeType, int value, std::function<void(QPainter&, QRectF)> draw)
-        : m_mime(std::move(mimeType)), m_value(value), m_draw(std::move(draw))
-    {
-        setText(name);
-        setAccessibleName(name);
-        setCursor(Qt::PointingHandCursor);
-        setFocusPolicy(Qt::TabFocus);
-        setAttribute(Qt::WA_Hover);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setFixedHeight(92);
-        m_timer.setInterval(70);
-        connect(&m_timer, &QTimer::timeout, this, [this] {
-            m_frame = (m_frame + 1) % (int(m_frames.size()) + kHold); // rests on the last frame before starting over
-            update();
-        });
-    }
-    /// Shows a still, and plays the frames while the mouse is over the tile.
-    void setFrames(const QList<QImage>& frames)
-    {
-        m_frames = frames;
-        m_frames.removeIf([](const QImage& i) { return i.isNull(); });
-        update();
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter p(this);
-        p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-        const QRectF box = QRectF(rect()).adjusted(1, 1, -1, -23);
-        QPainterPath path;
-        path.addRoundedRect(box, 6, 6);
-        p.fillPath(path, theme::kRaised);
-        p.save();
-        p.setClipPath(path);
-        if (m_frames.isEmpty()) {
-            m_draw(p, box);
-        } else {
-            const auto last = m_frames.size() - 1;
-            const QImage& img = m_frames[m_timer.isActive() ? std::min<qsizetype>(m_frame, last) : last * 2 / 5];
-            const QSizeF s = QSizeF(img.size()).scaled(box.size(), Qt::KeepAspectRatioByExpanding);
-            p.drawImage(QRectF(box.center() - QPointF(s.width() / 2, s.height() / 2), s), img);
-        }
-        p.restore();
-        if (underMouse() || hasFocus()) {
-            p.setPen(QPen(hasFocus() ? theme::kAccent : QColor(0x55, 0x5a, 0x66), 1));
-            p.drawRoundedRect(box, 6, 6);
-        }
-        p.setPen(underMouse() ? theme::kText : theme::kTextDim);
-        p.drawText(QRectF(2, height() - 20, width() - 4, 18), Qt::AlignLeft | Qt::AlignVCenter, text());
-    }
-    void enterEvent(QEnterEvent* e) override
-    {
-        QAbstractButton::enterEvent(e);
-        m_frame = 0;
-        if (!m_frames.isEmpty()) m_timer.start();
-    }
-    void leaveEvent(QEvent* e) override
-    {
-        QAbstractButton::leaveEvent(e);
-        m_timer.stop();
-        update();
-    }
-    void mousePressEvent(QMouseEvent* e) override
-    {
-        m_press = e->pos();
-        QAbstractButton::mousePressEvent(e);
-    }
-    void mouseMoveEvent(QMouseEvent* e) override
-    {
-        if (!(e->buttons() & Qt::LeftButton) || (e->pos() - m_press).manhattanLength() < QApplication::startDragDistance()) return;
-        setDown(false);
-        QDrag drag(this);
-        auto* m = new QMimeData;
-        m->setData(m_mime, QByteArray::number(m_value));
-        drag.setMimeData(m);
-        drag.setPixmap(grab(QRect(0, 0, width(), height() - 22)));
-        drag.setHotSpot({12, 12});
-        drag.exec(Qt::CopyAction);
-    }
-
-private:
-    QString m_mime;
-    int m_value;
-    std::function<void(QPainter&, QRectF)> m_draw;
-    QPoint m_press;
-    static constexpr int kHold = 7;
-    QList<QImage> m_frames;
-    QTimer m_timer;
-    int m_frame = 0;
-};
 
 using TileGroup = std::pair<QString, QList<QWidget*>>;
 
@@ -170,14 +71,17 @@ SidePanel::SidePanel(Controller* c, QAction* importAction, QWidget* parent) : QF
     l->setSpacing(0);
     auto* rail = new QVBoxLayout;
     rail->setContentsMargins(6, 10, 0, 6);
-    rail->setSpacing(4);
+    rail->setSpacing(3);
     m_pages = new QStackedWidget;
     m_pages->addWidget(new MediaBin(c, importAction)); // in the order of Page
     m_pages->addWidget(new AudioPage(c, importAction));
+    m_pages->addWidget(new StickerPage(c));
+    m_pages->addWidget(new EffectPage(c));
     m_pages->addWidget(createTextPage(c));
     m_pages->addWidget(createTransitionPage(c));
     auto* group = m_group = new QButtonGroup(this);
-    const std::tuple<const char*, const char*, const char*> tabs[] = {{"media", "Media", "Imported files"}, {"audio", "Audio", "Music and sound effects"},
+    const std::tuple<const char*, const char*, const char*> tabs[] = {{"media", "Media", "Imported files"}, {"audio", "Audio", "Music and sound effects"}, {"sticker", "Stickers", "Stickers to put on the video"},
+                                                                      {"effect", "Effects", "Effects to put over the clips"},
                                                                       {"text", "Text", "Text overlays"}, {"transition", "Transitions", "Transitions between clips"}};
     int index = 0;
     for (const auto& [icon, name, tip] : tabs) {
@@ -188,7 +92,7 @@ SidePanel::SidePanel(Controller* c, QAction* importAction, QWidget* parent) : QF
         b->setText(name);
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         b->setCheckable(true);
-        b->setFixedSize(64, 52);
+        b->setFixedSize(64, 50);
         b->setFocusPolicy(Qt::TabFocus);
         b->setToolTip(tip);
         group->addButton(b, index++);
@@ -214,7 +118,7 @@ QWidget* SidePanel::createTextPage(Controller* c)
     QList<QWidget*> tiles;
     for (int i = 0; i < Controller::textPresets().size(); ++i) {
         const auto& preset = Controller::textPresets()[i];
-        auto* t = new Tile(preset.name, mime::kText, i, [preset](QPainter& p, QRectF r) {
+        auto* t = new PresetTile(preset.name, mime::kText, i, [preset](QPainter& p, QRectF r) {
             TextStyle s = preset.style;
             s.text = preset.name == "Lower third" ? s.text : preset.name;
             s.size *= 1.5;
@@ -235,7 +139,7 @@ QWidget* SidePanel::createTransitionPage(Controller* c)
     for (const auto& group : transitionGroups()) {
         QList<QWidget*> tiles;
         for (const auto type : group.types) {
-            auto* t = new Tile(transitionName(type), mime::kTransition, int(type), [](QPainter& p, QRectF r) {
+            auto* t = new PresetTile(transitionName(type), mime::kTransition, int(type), [](QPainter& p, QRectF r) {
                 theme::icon("transition", theme::kTextFaint).paint(&p, QRectF(r.center() - QPointF(10, 10), QSizeF(20, 20)).toRect()); // until the previews are ready
             });
             t->setToolTip("Click to put it on the cut nearest the playhead, or drag it to the timeline");
@@ -254,7 +158,7 @@ void SidePanel::loadTransitionPreviews()
     auto promise = std::make_shared<QPromise<TransitionPreviews>>();
     // Runs on this thread, and not at all if the panel is gone by then.
     promise->future().then(this, [this](const TransitionPreviews& previews) {
-        for (auto it = m_transitionTiles.cbegin(); it != m_transitionTiles.cend(); ++it) static_cast<Tile*>(it.value())->setFrames(previews.frames.value(it.key()));
+        for (auto it = m_transitionTiles.cbegin(); it != m_transitionTiles.cend(); ++it) static_cast<PresetTile*>(it.value())->setFrames(previews.frames.value(it.key()));
     });
     QThreadPool::globalInstance()->start([promise] {
         promise->start();

@@ -51,7 +51,7 @@ const QList<TransitionGroup>& transitionGroups()
         {QStringLiteral("Movement"), {PushLeft, PushRight, PushUp, PushDown, Cover, Reveal, Zoom, WhipPan, Spin}},
         {QStringLiteral("Wipes"), {WipeLeft, WipeRight, WipeUp, WipeDown, WipeDiagonal, Clock, Split, Blinds}},
         {QStringLiteral("Shapes"), {Iris, Diamond, Checker}},
-        {QStringLiteral("Effects"), {Glitch, Pixelate, Ripple}}};
+        {QStringLiteral("Distortion"), {Glitch, Pixelate, Ripple}}};
     return groups;
 }
 
@@ -104,6 +104,26 @@ const Transition* Project::transition(const QString& id, const Clip** carrier) c
                     return &tr;
                 }
     return nullptr;
+}
+
+Block Project::block(const QString& id) const
+{
+    const Clip* c = nullptr;
+    if (const auto* tr = transition(id, &c)) return {c, tr, nullptr, c->start + tr->offset, tr->duration};
+    if (id.isEmpty()) return {};
+    for (const auto& t : tracks)
+        for (const auto& k : t.clips)
+            for (const auto& e : k.effects)
+                if (e.id == id) return {&k, nullptr, &e, k.start + e.offset, e.duration};
+    return {};
+}
+
+Block effectAt(const Track& track, TimeUs t)
+{
+    for (const auto& c : track.clips)
+        for (const auto& e : c.effects)
+            if (const TimeUs start = c.start + e.offset; t >= start && t < start + e.duration) return {&c, nullptr, &e, start, e.duration};
+    return {};
 }
 
 int Project::trackIndexOfClip(const QString& clipId) const

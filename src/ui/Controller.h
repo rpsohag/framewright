@@ -7,11 +7,13 @@
 #include "preview/PlaybackEngine.h"
 #include "preview/SoundPlayer.h"
 #include "sounds/SoundLibrary.h"
+#include "stickers/StickerLibrary.h"
 #include "timeline/EditOps.h"
 
 #include <QAction>
 #include <QHash>
 #include <QObject>
+#include <QPointF>
 #include <memory>
 #include <optional>
 
@@ -28,6 +30,8 @@ inline const QString kAsset = QStringLiteral("application/x-framewright-asset");
 inline const QString kText = QStringLiteral("application/x-framewright-text");             // preset index
 inline const QString kTransition = QStringLiteral("application/x-framewright-transition"); // TransitionType as int
 inline const QString kSound = QStringLiteral("application/x-framewright-sound");           // SoundLibrary id
+inline const QString kEffect = QStringLiteral("application/x-framewright-effect");         // EffectType as int
+inline const QString kSticker = QStringLiteral("application/x-framewright-sticker");       // StickerLibrary id
 } // namespace mime
 
 /// Ties the document, media, playback and commands together for the widgets. Widgets talk to this, not to each other.
@@ -40,6 +44,7 @@ public:
         QString trackId; ///< empty: a new track
         TimeUs start = 0;
         bool automatic = false; ///< use the normal "add at playhead" rules instead
+        std::optional<QPointF> position = std::nullopt; ///< of the picture; as Clip::posX and posY
     };
 
     explicit Controller(QObject* parent = nullptr);
@@ -76,6 +81,17 @@ public:
     /// Puts a sound from the built-in library on the timeline as soon as its file is ready; at the playhead by default.
     void addSound(const QString& soundId, const std::optional<Placement>& where = std::nullopt);
 
+    /// Puts a sticker from the built-in library over the video; at the playhead, in the middle, by default.
+    void addSticker(const QString& stickerId, const std::optional<Placement>& where = std::nullopt);
+
+    /// The clips that a click on an effect is about: the selected pictures, else the one that can be seen at the playhead.
+    [[nodiscard]] QStringList effectTargets() const;
+    /// Adds an effect to those clips at the playhead, or changes the one that is there. Explains itself if that is not possible.
+    void applyEffect(EffectType type);
+    /// Adds one at a given time on a track, or changes the one that is there.
+    void placeEffect(EffectType type, int trackIndex, TimeUs start);
+    void setEffectType(const QString& id, EffectType type);
+
     [[nodiscard]] static const QList<TextPreset>& textPresets();
     void addTextClip(int preset, const std::optional<Placement>& where = std::nullopt);
     /// Applies to the selected clips; explains itself if that is not possible.
@@ -100,8 +116,8 @@ private:
     void onImported(const MediaAsset& asset);
     /// Sets each selected clip's volume so that its loudest moment is just below the maximum.
     void normalizeSelection();
-    /// Library sounds a project refers to but this computer does not have yet are made again.
-    void restoreSounds();
+    /// Library sounds and stickers a project refers to but this computer does not have yet are made again.
+    void restoreLibraryFiles();
     QString insertAsset(Project& p, const MediaAsset& a, const Placement& where) const;
 
     std::vector<ops::CopiedClip> m_clipboard;

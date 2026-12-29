@@ -23,8 +23,10 @@ set_tests_properties(make_test_media PROPERTIES FIXTURES_SETUP media TIMEOUT 120
 
 fw_test(test_core LIBS fw_core)
 fw_test(test_sounds LIBS fw_sounds fw_media)
+fw_test(test_stickers LIBS fw_stickers)
 fw_test(test_media MEDIA LIBS fw_media)
 fw_test(test_engine MEDIA LIBS fw_engine)
+fw_test(test_effects MEDIA LIBS fw_engine)
 fw_test(test_export MEDIA LIBS fw_engine)
 if(TARGET fw_ui)
     fw_test(test_ui MEDIA LIBS fw_ui)

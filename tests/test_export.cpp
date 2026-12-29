@@ -3,8 +3,10 @@
 #include "media/FrameConvert.h"
 #include "media/MediaProbe.h"
 #include "media/VideoDecoder.h"
+#include "render/Compositor.h"
 #include "timeline/EditOps.h"
 
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -99,6 +101,49 @@ private slots:
         QVERIFY(*std::max_element(buf.begin(), buf.end()) < 0.01f);
         a->read(3 * 48000, 4800, buf.data());
         QVERIFY(*std::max_element(buf.begin(), buf.end()) > 0.08f);
+    }
+
+    void effectsAreInTheFile()
+    {
+        Project p = redThenBlue();
+        QVERIFY(!ops::addEffect(p, 0, EffectType::HeartDrift, 0, kSecond * 3 / 2).isEmpty());
+        QVERIFY(!ops::addEffect(p, 0, EffectType::NextPage, kSecond * 3 / 2, 2 * kSecond).isEmpty()); // over the cut
+        ExportSettings s;
+        s.path = m_dir.filePath("effects.mp4");
+        s.width = 640;
+        s.height = 360;
+        Exporter e;
+        QSignalSpy done(&e, &Exporter::finished), failed(&e, &Exporter::failed);
+        e.start(std::make_shared<Project>(p), s);
+        QTRY_VERIFY_WITH_TIMEOUT(done.size() + failed.size() > 0, 60000);
+        QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed[0][0].toString()));
+        // Every frame looks like the preview.
+        QString error;
+        auto device = D3DDevice::create(&error);
+        QVERIFY2(device, qPrintable(error));
+        const auto compositor = Compositor::create(std::move(device), &error);
+        QVERIFY2(compositor, qPrintable(error));
+        const auto target = RenderTarget::create(compositor->device().device.Get(), 640, 360);
+        auto decoder = VideoDecoder::open(s.path, nullptr, nullptr);
+        QVERIFY(decoder);
+        for (const TimeUs t : {kSecond / 2, kSecond, 2 * kSecond + kSecond / 2, 2 * kSecond + kSecond * 7 / 10}) {
+            compositor->render(p, t, target);
+            const QImage shown = target.toImage(compositor->device().context.Get()).convertToFormat(QImage::Format_RGB32);
+            const QImage exported = frameToImage(decoder->frameAt(t), {}, 0).convertToFormat(QImage::Format_RGB32);
+            QCOMPARE(exported.size(), shown.size());
+            double sum = 0;
+            QSet<QRgb> colours;
+            for (int y = 0; y < 360; y += 3)
+                for (int x = 0; x < 640; x += 3) {
+                    const QRgb a = shown.pixel(x, y), b = exported.pixel(x, y);
+                    colours.insert(a);
+                    sum += std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b));
+                }
+            QVERIFY(colours.size() > 20); // the effect is there: without it, there is one colour
+            const double average = sum / (3 * 120 * 214);
+            QVERIFY2(average < 5, qPrintable(QStringLiteral("%1 at %2 us").arg(average).arg(t)));
+        }
+        QVERIFY(isColour(colourAt(s.path, 3 * kSecond + kSecond * 3 / 4), 0x20, 0x40, 0xE0)); // it is over by then
     }
 
     void cancelLeavesNothingBehind()

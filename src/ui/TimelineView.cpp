@@ -25,12 +25,14 @@ constexpr double kGap = 4;
 constexpr double kPad = 22; ///< above and below the tracks: dropping there makes a new track
 constexpr double kEdge = 7;
 constexpr double kLabel = 17;
-constexpr double kTransitionRow = 24;
-constexpr double kTransitionGap = 2;
+constexpr double kBlockRow = 24;
+constexpr double kBlockGap = 2;
 constexpr double kFadeInset = 13; ///< how close a fade handle gets to the edge, which is for trimming
 constexpr double kFadeRadius = 5;
 
 double trackHeight(TrackKind k) { return k == TrackKind::Video ? kVideoHeight : kAudioHeight; }
+
+QString blockName(const Block& b) { return b.effect ? effectInfo(b.effect->type)->name : transitionName(b.transition->type); }
 
 } // namespace
 
@@ -77,27 +79,35 @@ TimelineView::TimelineView(Controller* c, QWidget* parent) : QAbstractScrollArea
 double TimelineView::xAt(TimeUs t) const { return kHeader + 8 + double(t) / kSecond * m_pps - horizontalScrollBar()->value(); }
 TimeUs TimelineView::timeAt(double x) const { return TimeUs((x - kHeader - 8 + horizontalScrollBar()->value()) / m_pps * kSecond); }
 
-double TimelineView::transitionRowHeight(int track) const
+bool TimelineView::hasBlocks(int track, bool effects) const
 {
     const auto& t = project().tracks[track];
-    const bool any = t.kind == TrackKind::Video && std::any_of(t.clips.cbegin(), t.clips.cend(), [](const Clip& c) { return !c.transitions.isEmpty(); });
-    return any ? kTransitionRow + kTransitionGap : 0;
+    return t.kind == TrackKind::Video && std::any_of(t.clips.cbegin(), t.clips.cend(), [&](const Clip& c) { return effects ? !c.effects.isEmpty() : !c.transitions.isEmpty(); });
 }
 
-QRectF TimelineView::transitionRect(const QString& id) const
+double TimelineView::blockRowsHeight(int track) const { return (hasBlocks(track, true) + hasBlocks(track, false)) * (kBlockRow + kBlockGap); }
+
+double TimelineView::blockRowTop(int track, bool effects) const
 {
-    const Clip* c = nullptr;
-    const auto* tr = project().transition(id, &c);
-    if (!tr) return {};
-    const TimeUs start = c->start + tr->offset;
-    const double x0 = xAt(start), x1 = xAt(start + tr->duration);
-    return {x0, trackRect(project().trackIndexOfClip(c->id)).top() - kTransitionRow - kTransitionGap, std::max(12.0, x1 - x0 - 1), kTransitionRow};
+    // Transitions are next to the clips; effects are above them.
+    double y = trackRect(track).top();
+    if (hasBlocks(track, false)) y -= kBlockRow + kBlockGap;
+    if (effects && hasBlocks(track, true)) y -= kBlockRow + kBlockGap;
+    return y;
+}
+
+QRectF TimelineView::blockRect(const QString& id) const
+{
+    const auto b = project().block(id);
+    if (!b) return {};
+    const double x0 = xAt(b.start), x1 = xAt(b.end());
+    return {x0, blockRowTop(project().trackIndexOfClip(b.clip->id), b.effect), std::max(12.0, x1 - x0 - 1), kBlockRow};
 }
 
 double TimelineView::contentHeight() const
 {
     double h = 2 * kPad;
-    for (int i = 0; i < project().tracks.size(); ++i) h += transitionRowHeight(i) + trackHeight(project().tracks[i].kind) + kGap;
+    for (int i = 0; i < project().tracks.size(); ++i) h += blockRowsHeight(i) + trackHeight(project().tracks[i].kind) + kGap;
     return h;
 }
 
@@ -106,8 +116,8 @@ QRectF TimelineView::trackRect(int index) const
     double y = kRuler + kPad - verticalScrollBar()->value();
     // Short timelines sit in the middle of the panel instead of hugging the ruler.
     y += std::max(0.0, (viewport()->height() - kRuler - contentHeight()) / 2);
-    for (int i = 0; i < index; ++i) y += transitionRowHeight(i) + trackHeight(project().tracks[i].kind) + kGap;
-    y += transitionRowHeight(index);
+    for (int i = 0; i < index; ++i) y += blockRowsHeight(i) + trackHeight(project().tracks[i].kind) + kGap;
+    y += blockRowsHeight(index);
     return {kHeader, y, viewport()->width() - kHeader, trackHeight(project().tracks[index].kind)};
 }
 
@@ -115,7 +125,7 @@ int TimelineView::trackAtY(double y) const
 {
     for (int i = 0; i < project().tracks.size(); ++i) {
         const QRectF r = trackRect(i);
-        if (y >= r.top() - transitionRowHeight(i) - kGap / 2 && y < r.bottom() + kGap / 2) return i;
+        if (y >= r.top() - blockRowsHeight(i) - kGap / 2 && y < r.bottom() + kGap / 2) return i;
     }
     return -1;
 }
@@ -166,15 +176,18 @@ TimelineView::Hit TimelineView::hitTest(QPointF pos) const
     }
     h.part = Part::Lane;
     const auto& clips = project().tracks[h.track].clips;
-    if (transitionRowHeight(h.track) > 0 && pos.y() < trackRect(h.track).top()) {
-        for (const auto& c : clips)
-            for (const auto& tr : c.transitions) {
-                const QRectF r = transitionRect(tr.id);
-                if (!r.adjusted(-1, 0, 2, 0).contains(pos)) continue;
-                h.transition = tr.id;
-                const double edge = std::min(kEdge, r.width() / 4);
-                h.part = pos.x() >= r.right() - edge ? Part::TransitionEnd : pos.x() <= r.left() + edge ? Part::TransitionStart : Part::Transition;
-            }
+    if (blockRowsHeight(h.track) > 0 && pos.y() < trackRect(h.track).top()) {
+        const auto check = [&](const QString& id) {
+            const QRectF r = blockRect(id);
+            if (!r.adjusted(-1, 0, 2, 0).contains(pos)) return;
+            h.block = id;
+            const double edge = std::min(kEdge, r.width() / 4);
+            h.part = pos.x() >= r.right() - edge ? Part::BlockEnd : pos.x() <= r.left() + edge ? Part::BlockStart : Part::Block;
+        };
+        for (const auto& c : clips) {
+            for (const auto& tr : c.transitions) check(tr.id);
+            for (const auto& e : c.effects) check(e.id);
+        }
         return h;
     }
     // A selected clip wins where edges of neighbours meet, so its handles are always reachable.
@@ -249,9 +262,11 @@ void TimelineView::ensurePlayheadVisible(TimeUs t)
 void TimelineView::revealSelectedTrack()
 {
     // Not while the mouse is at work: what is under it must stay there.
-    const auto* c = m_c->selectedClip();
+    const auto block = project().block(m_c->session.selectedBlock());
+    const auto* c = block ? block.clip : m_c->selectedClip();
     if (!c || m_drag != Drag::None || QApplication::mouseButtons() != Qt::NoButton) return;
-    const QRectF r = trackRect(project().trackIndexOfClip(c->id));
+    QRectF r = trackRect(project().trackIndexOfClip(c->id));
+    if (block) r.setTop(blockRowTop(project().trackIndexOfClip(c->id), block.effect));
     if (r.bottom() > viewport()->height()) verticalScrollBar()->setValue(verticalScrollBar()->value() + int(std::ceil(r.bottom() - viewport()->height())) + 6);
     else if (r.top() < kRuler) verticalScrollBar()->setValue(verticalScrollBar()->value() - int(std::ceil(kRuler - r.top())) - 6);
 }
@@ -425,18 +440,19 @@ void TimelineView::paintClip(QPainter& p, const Clip& c, const QRectF& r, bool l
             }
 }
 
-void TimelineView::paintTransition(QPainter& p, const Transition& tr, bool dimmed) const
+void TimelineView::paintBlock(QPainter& p, const QString& id, bool dimmed) const
 {
-    const QRectF r = transitionRect(tr.id);
+    const auto b = project().block(id);
+    const QRectF r = blockRect(id);
     if (r.right() < kHeader || r.left() > viewport()->width()) return;
     p.save();
     p.setOpacity(dimmed ? 0.4 : 1);
     p.setPen(Qt::NoPen);
-    p.setBrush(theme::kClipTransition);
+    p.setBrush(b.effect ? theme::kClipEffect : theme::kClipTransition);
     p.drawRoundedRect(r, 4, 4);
     double x = r.left() + 5;
     if (r.width() > 20) {
-        theme::icon("transition", Qt::white).paint(&p, QRectF(x, r.center().y() - 6.5, 13, 13).toRect());
+        theme::icon(b.effect ? "effect" : "transition", Qt::white).paint(&p, QRectF(x, r.center().y() - 6.5, 13, 13).toRect());
         x += 17;
     }
     if (const double room = r.right() - x - 8; room > 24) {
@@ -444,18 +460,18 @@ void TimelineView::paintTransition(QPainter& p, const Transition& tr, bool dimme
         f.setPixelSize(11);
         p.setFont(f);
         p.setPen(QColor(255, 255, 255, 230));
-        p.drawText(QRectF(x, r.top(), room, r.height()), Qt::AlignVCenter, p.fontMetrics().elidedText(transitionName(tr.type), Qt::ElideRight, int(room)));
+        p.drawText(QRectF(x, r.top(), room, r.height()), Qt::AlignVCenter, p.fontMetrics().elidedText(blockName(b), Qt::ElideRight, int(room)));
     }
     p.restore();
     p.setBrush(Qt::NoBrush);
-    if (tr.id == m_c->session.selectedTransition()) {
+    if (id == m_c->session.selectedBlock()) {
         p.setPen(QPen(theme::kAccent, 2));
         p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 4, 4);
         p.setPen(Qt::NoPen);
         p.setBrush(theme::kAccent);
         if (r.width() > 24)
             for (const double hx : {r.left() + 1, r.right() - 5}) p.drawRoundedRect(QRectF(hx, r.center().y() - 6, 4, 12), 2, 2);
-    } else if (m_hover == tr.id) {
+    } else if (m_hover == id) {
         p.setPen(QPen(QColor(255, 255, 255, 110), 1));
         p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
     }
@@ -474,15 +490,16 @@ void TimelineView::paintEvent(QPaintEvent*)
         const QRectF r = trackRect(i);
         p.fillRect(r, QColor(0x20, 0x21, 0x26));
         paintHeader(p, i);
-        if (transitionRowHeight(i) > 0) {
-            const QRectF row(kHeader, r.top() - kTransitionRow - kTransitionGap, r.width(), kTransitionRow);
+        for (const bool effects : {true, false}) {
+            if (!hasBlocks(i, effects)) continue;
+            const QRectF row(kHeader, blockRowTop(i, effects), r.width(), kBlockRow);
             p.fillRect(row, QColor(0x1d, 0x1e, 0x22));
-            theme::icon("transition", theme::kTextFaint).paint(&p, QRectF(10, row.center().y() - 6, 12, 12).toRect());
+            theme::icon(effects ? "effect" : "transition", theme::kTextFaint).paint(&p, QRectF(10, row.center().y() - 6, 12, 12).toRect());
             QFont f = font();
             f.setPixelSize(11);
             p.setFont(f);
             p.setPen(theme::kTextFaint);
-            p.drawText(QRectF(27, row.top(), kHeader - 30, row.height()), Qt::AlignVCenter, "Transitions");
+            p.drawText(QRectF(27, row.top(), kHeader - 30, row.height()), Qt::AlignVCenter, effects ? "Effects" : "Transitions");
         }
     }
     p.setClipRect(lanes, Qt::IntersectClip);
@@ -490,8 +507,10 @@ void TimelineView::paintEvent(QPaintEvent*)
         const auto& t = proj.tracks[i];
         const bool dimmed = t.kind == TrackKind::Video ? t.hidden : t.muted;
         for (const auto& c : t.clips) paintClip(p, c, clipRect(c.id), t.locked, dimmed);
-        for (const auto& c : t.clips)
-            for (const auto& tr : c.transitions) paintTransition(p, tr, dimmed);
+        for (const auto& c : t.clips) {
+            for (const auto& tr : c.transitions) paintBlock(p, tr.id, dimmed);
+            for (const auto& e : c.effects) paintBlock(p, e.id, dimmed);
+        }
     }
     if (proj.isEmpty() && !m_ghost) {
         p.setPen(theme::kTextFaint);
@@ -500,14 +519,14 @@ void TimelineView::paintEvent(QPaintEvent*)
         for (int i = 0; i < proj.tracks.size(); ++i)
             p.drawText(trackRect(i).adjusted(14, 0, 0, 0), Qt::AlignVCenter, proj.tracks[i].kind == TrackKind::Video ? "Drag video, images or text here" : "Drag music and sound here");
     }
-    if (m_ghost && m_ghost->transition) {
-        // Where the block will be: in the transitions row, or over the clips if the track has no such row yet.
+    if (m_ghost && (m_ghost->transition || m_ghost->effect)) {
+        // Where the block will be: in its row, or over the clips if the track has no such row yet.
         const QRectF lane = trackRect(m_ghost->track);
-        const double x0 = xAt(m_ghost->start), x1 = xAt(m_ghost->start + m_ghost->duration), y = lane.top() - transitionRowHeight(m_ghost->track);
+        const double x0 = xAt(m_ghost->start), x1 = xAt(m_ghost->start + m_ghost->duration), y = blockRowTop(m_ghost->track, m_ghost->effect);
         p.setPen(QPen(theme::kAccent, 1.5));
         p.setBrush(QColor(0xff, 0x7a, 0x47, 110));
-        p.drawRoundedRect(QRectF(x0, y, std::max(12.0, x1 - x0), kTransitionRow), 4, 4);
-        p.fillRect(QRectF(x0, y + kTransitionRow, std::max(12.0, x1 - x0), lane.bottom() - y - kTransitionRow), QColor(0xff, 0x7a, 0x47, 45));
+        p.drawRoundedRect(QRectF(x0, y, std::max(12.0, x1 - x0), kBlockRow), 4, 4);
+        p.fillRect(QRectF(x0, y + kBlockRow, std::max(12.0, x1 - x0), lane.bottom() - y - kBlockRow), QColor(0xff, 0x7a, 0x47, 45));
     } else if (m_ghost) {
         QRectF lane;
         if (m_ghost->track >= 0) lane = trackRect(m_ghost->track);
@@ -553,7 +572,7 @@ void TimelineView::updateCursor(const Hit& h)
 {
     const bool locked = h.track >= 0 && project().tracks[h.track].locked;
     Qt::CursorShape s = Qt::ArrowCursor;
-    if (!locked && (h.part == Part::StartEdge || h.part == Part::EndEdge || h.part == Part::FadeIn || h.part == Part::FadeOut || h.part == Part::TransitionStart || h.part == Part::TransitionEnd)) s = Qt::SizeHorCursor;
+    if (!locked && (h.part == Part::StartEdge || h.part == Part::EndEdge || h.part == Part::FadeIn || h.part == Part::FadeOut || h.part == Part::BlockStart || h.part == Part::BlockEnd)) s = Qt::SizeHorCursor;
     else if (h.part == Part::Header && h.button >= 0) s = Qt::PointingHandCursor;
     viewport()->setCursor(s);
 }
@@ -608,13 +627,13 @@ void TimelineView::mousePressEvent(QMouseEvent* e)
                                                     : Drag::Press;
         break;
     }
-    case Part::Transition:
-    case Part::TransitionStart:
-    case Part::TransitionEnd:
-        s.selectTransition(m_pressHit.transition);
+    case Part::Block:
+    case Part::BlockStart:
+    case Part::BlockEnd:
+        s.selectBlock(m_pressHit.block);
         if (project().tracks[m_pressHit.track].locked) return;
         m_base = project();
-        m_drag = m_pressHit.part == Part::Transition ? Drag::TransitionPress : m_pressHit.part == Part::TransitionStart ? Drag::TransitionTrimStart : Drag::TransitionTrimEnd;
+        m_drag = m_pressHit.part == Part::Block ? Drag::BlockPress : m_pressHit.part == Part::BlockStart ? Drag::BlockTrimStart : Drag::BlockTrimEnd;
         break;
     case Part::Lane:
     case Part::None:
@@ -712,20 +731,19 @@ void TimelineView::dragTo(QPointF pos, Qt::KeyboardModifiers mods)
         QToolTip::showText(viewport()->mapToGlobal(pos.toPoint() + QPoint(12, 16)), QStringLiteral("%1 %2 s").arg(in ? "Fade in" : "Fade out").arg(double(in ? now->fadeIn : now->fadeOut) / kSecond, 0, 'f', 2), viewport());
         break;
     }
-    case Drag::TransitionPress:
+    case Drag::BlockPress:
         if ((pos - m_press).manhattanLength() < 5) return;
-        m_drag = Drag::TransitionMove;
+        m_drag = Drag::BlockMove;
         [[fallthrough]];
-    case Drag::TransitionMove: {
-        const Clip* c = nullptr;
-        const auto* tr = m_base.transition(m_pressHit.transition, &c);
-        if (!tr) return;
-        TimeUs start = c->start + tr->offset + timeAt(pos.x()) - m_pressTime;
+    case Drag::BlockMove: {
+        const auto b = m_base.block(m_pressHit.block);
+        if (!b) return;
+        TimeUs start = b.start + timeAt(pos.x()) - m_pressTime;
         m_snapLine.reset();
         if (snapping) { // its start, middle or end, whichever is closest to a cut or the playhead
             const auto points = ops::snapPoints(m_base, {}, m_playhead);
             TimeUs best = snapThreshold() + 1;
-            for (const TimeUs at : {start, start + tr->duration / 2, start + tr->duration})
+            for (const TimeUs at : {start, start + b.duration / 2, start + b.duration})
                 if (const auto k = ops::snap(at, points, snapThreshold()); k && std::abs(*k - at) < std::abs(best)) {
                     best = *k - at;
                     m_snapLine = k;
@@ -733,25 +751,24 @@ void TimelineView::dragTo(QPointF pos, Qt::KeyboardModifiers mods)
             if (m_snapLine) start += best;
         }
         Project next = m_base;
-        ops::moveTransition(next, tr->id, start);
+        ops::moveBlock(next, m_pressHit.block, start);
         s.previewEdit(std::move(next));
-        const auto* now = project().transition(m_pressHit.transition, &c);
-        if (now) QToolTip::showText(viewport()->mapToGlobal(pos.toPoint() + QPoint(12, 16)), formatTimecode(c->start + now->offset, project().fps), viewport());
+        if (const auto now = project().block(m_pressHit.block))
+            QToolTip::showText(viewport()->mapToGlobal(pos.toPoint() + QPoint(12, 16)), formatTimecode(now.start, project().fps), viewport());
         break;
     }
-    case Drag::TransitionTrimStart:
-    case Drag::TransitionTrimEnd: {
-        const Clip* c = nullptr;
-        const auto* tr = m_base.transition(m_pressHit.transition, &c);
-        if (!tr) return;
-        const auto edge = m_drag == Drag::TransitionTrimStart ? ops::Edge::Start : ops::Edge::End;
-        const TimeUs origin = c->start + tr->offset + (edge == ops::Edge::End ? tr->duration : 0);
+    case Drag::BlockTrimStart:
+    case Drag::BlockTrimEnd: {
+        const auto b = m_base.block(m_pressHit.block);
+        if (!b) return;
+        const auto edge = m_drag == Drag::BlockTrimStart ? ops::Edge::Start : ops::Edge::End;
+        const TimeUs origin = edge == ops::Edge::End ? b.end() : b.start;
         const TimeUs t = snapped(origin + timeAt(pos.x()) - m_pressTime, {}, true);
         Project next = m_base;
-        ops::trimTransition(next, tr->id, edge, t);
+        ops::trimBlock(next, m_pressHit.block, edge, t);
         s.previewEdit(std::move(next));
-        if (const auto* now = project().transition(m_pressHit.transition))
-            QToolTip::showText(viewport()->mapToGlobal(pos.toPoint() + QPoint(12, 16)), formatTimecode(now->duration, project().fps), viewport());
+        if (const auto now = project().block(m_pressHit.block))
+            QToolTip::showText(viewport()->mapToGlobal(pos.toPoint() + QPoint(12, 16)), formatTimecode(now.duration, project().fps), viewport());
         break;
     }
     case Drag::Marquee: {
@@ -776,7 +793,7 @@ void TimelineView::mouseMoveEvent(QMouseEvent* e)
     }
     const Hit h = hitTest(e->position());
     updateCursor(h);
-    const QString over = h.transition.isEmpty() ? h.clip : h.transition;
+    const QString over = h.block.isEmpty() ? h.clip : h.block;
     if (over != m_hover || h.part == Part::Header) {
         m_hover = over;
         viewport()->update();
@@ -790,11 +807,12 @@ void TimelineView::mouseReleaseEvent(QMouseEvent* e)
     m_autoScroll.stop();
     m_snapLine.reset();
     auto& s = m_c->session;
+    const bool effect = project().block(m_pressHit.block).effect;
     if (d == Drag::Move) s.commitPreview("Move");
     else if (d == Drag::TrimStart || d == Drag::TrimEnd) s.commitPreview("Trim");
     else if (d == Drag::FadeIn || d == Drag::FadeOut) s.commitPreview(d == Drag::FadeIn ? "Fade in" : "Fade out");
-    else if (d == Drag::TransitionMove) s.commitPreview("Move transition");
-    else if (d == Drag::TransitionTrimStart || d == Drag::TransitionTrimEnd) s.commitPreview("Transition length");
+    else if (d == Drag::BlockMove) s.commitPreview(effect ? "Move effect" : "Move transition");
+    else if (d == Drag::BlockTrimStart || d == Drag::BlockTrimEnd) s.commitPreview(effect ? "Effect length" : "Transition length");
     else if (d == Drag::Press && m_collapseSelection) s.select({m_pressHit.clip});
     else if (d == Drag::Marquee && (m_last - m_press).manhattanLength() < 5) m_c->engine.seek(std::min(std::max<TimeUs>(0, m_pressTime), project().duration())); // plain click on empty space
     updateScrollBars();
@@ -865,12 +883,12 @@ bool TimelineView::viewportEvent(QEvent* e)
             tip = h.button == 0 ? (t.muted ? "Unmute track" : "Mute track") : h.button == 1 ? (t.hidden ? "Show track" : "Hide track") : t.locked ? "Unlock track" : "Lock track";
         } else if (h.part == Part::Ruler) {
             tip = "Click or drag to move the playhead";
-        } else if (h.part == Part::TransitionStart || h.part == Part::TransitionEnd) {
-            tip = "Drag to change the transition length";
+        } else if (h.part == Part::BlockStart || h.part == Part::BlockEnd) {
+            tip = project().block(h.block).effect ? "Drag to change how long the effect lasts" : "Drag to change the transition length";
         } else if (h.part == Part::FadeIn || h.part == Part::FadeOut) {
             tip = h.part == Part::FadeIn ? "Drag to fade the sound in" : "Drag to fade the sound out";
-        } else if (const auto* tr = project().transition(h.transition)) {
-            tip = QStringLiteral("<b>%1</b> (%2 s)<br>Drag it to any time over the clips, or press Delete to remove it").arg(transitionName(tr->type)).arg(double(tr->duration) / kSecond, 0, 'f', 2);
+        } else if (const auto b = project().block(h.block)) {
+            tip = QStringLiteral("<b>%1</b> (%2 s)<br>Drag it to any time over the clips, or press Delete to remove it").arg(blockName(b)).arg(double(b.duration) / kSecond, 0, 'f', 2);
         } else if (const auto* c = project().clip(h.clip)) {
             tip = QStringLiteral("<b>%1</b><br>%2 to %3 (%4 s)").arg(project().clipLabel(*c).toHtmlEscaped(), formatTimecode(c->start, project().fps), formatTimecode(c->end(), project().fps))
                       .arg(double(c->duration) / kSecond, 0, 'f', 2);
@@ -892,20 +910,34 @@ void TimelineView::contextMenuEvent(QContextMenuEvent* e)
     const Hit h = hitTest(e->pos());
     auto& A = m_c->actions;
     QMenu menu(this);
-    if (const auto* tr = project().transition(h.transition)) {
-        m_c->session.selectTransition(h.transition);
+    if (const auto* tr = project().transition(h.block)) {
+        m_c->session.selectBlock(h.block);
         const bool locked = project().tracks[h.track].locked;
         for (const auto& group : transitionGroups()) {
             auto* sub = menu.addMenu(group.name);
             sub->setEnabled(!locked);
             for (const auto type : group.types) {
-                auto* a = sub->addAction(transitionName(type), this, [this, type, id = h.transition] { m_c->setTransitionType(id, type); });
+                auto* a = sub->addAction(transitionName(type), this, [this, type, id = h.block] { m_c->setTransitionType(id, type); });
                 a->setCheckable(true);
                 a->setChecked(tr->type == type);
             }
         }
         menu.addSeparator();
         menu.addAction(theme::icon("delete"), "Remove transition", A.remove, &QAction::trigger)->setEnabled(!locked);
+    } else if (const auto b = project().block(h.block)) {
+        m_c->session.selectBlock(h.block);
+        const bool locked = project().tracks[h.track].locked;
+        QString category;
+        for (const auto& info : effectInfos()) {
+            if (!category.isEmpty() && info.category != category) menu.addSeparator();
+            category = info.category;
+            auto* a = menu.addAction(info.name, this, [this, type = info.type, id = h.block] { m_c->setEffectType(id, type); });
+            a->setCheckable(true);
+            a->setChecked(b.effect->type == info.type);
+            a->setEnabled(!locked);
+        }
+        menu.addSeparator();
+        menu.addAction(theme::icon("delete"), "Remove effect", A.remove, &QAction::trigger)->setEnabled(!locked);
     } else if (!h.clip.isEmpty()) {
         if (!m_c->session.selection().contains(h.clip)) m_c->session.select({h.clip});
         for (auto* a : {A.split, A.trimLeft, A.trimRight}) menu.addAction(a);
@@ -944,13 +976,34 @@ void TimelineView::contextMenuEvent(QContextMenuEvent* e)
 std::optional<TimelineView::DropGhost> TimelineView::ghostFor(const QMimeData* m, QPointF pos) const
 {
     DropGhost g;
+    if (m->hasFormat(mime::kEffect)) {
+        const Hit h = hitTest(pos);
+        if (h.track < 0 || pos.x() < kHeader || project().tracks[h.track].kind != TrackKind::Video || project().tracks[h.track].locked) return std::nullopt;
+        g.effect = true;
+        g.track = h.track;
+        g.start = std::max<TimeUs>(0, timeAt(pos.x()));
+        Block b = effectAt(project().tracks[h.track], g.start);
+        Project trial = project();
+        if (b) {
+            g.replaces = b.effect->id;
+        } else {
+            if (m_c->snapping())
+                if (const auto s = ops::snap(g.start, ops::snapPoints(project(), {}, m_playhead), snapThreshold())) g.start = *s;
+            // Try it, to show the place it will really get.
+            b = trial.block(ops::addEffect(trial, h.track, effectInfos().first().type, g.start));
+            if (!b) return std::nullopt;
+        }
+        g.start = b.start;
+        g.duration = b.duration;
+        return g;
+    }
     if (m->hasFormat(mime::kTransition)) {
         const Hit h = hitTest(pos);
         if (h.track < 0 || pos.x() < kHeader || project().tracks[h.track].kind != TrackKind::Video || project().tracks[h.track].locked) return std::nullopt;
         g.transition = true;
         g.track = h.track;
         const Clip* c = nullptr;
-        if (const auto* tr = project().transition(h.transition, &c)) {
+        if (const auto* tr = project().transition(h.block, &c)) {
             g.replaces = tr->id;
             g.start = c->start + tr->offset;
             g.duration = tr->duration;
@@ -988,6 +1041,9 @@ std::optional<TimelineView::DropGhost> TimelineView::ghostFor(const QMimeData* m
         if (!s) return std::nullopt;
         g.kind = TrackKind::Audio;
         g.duration = s->duration;
+    } else if (m->hasFormat(mime::kSticker)) {
+        if (!StickerLibrary::find(QString::fromUtf8(m->data(mime::kSticker)))) return std::nullopt;
+        g.duration = ops::kDefaultStillDuration;
     } else if (m->hasFormat(mime::kText)) {
         g.duration = 3 * kSecond;
     } else if (m->hasUrls()) {
@@ -1008,7 +1064,9 @@ std::optional<TimelineView::DropGhost> TimelineView::ghostFor(const QMimeData* m
     if (over >= 0) {
         const int video = project().trackCount(TrackKind::Video);
         g.track = project().tracks[over].kind == g.kind ? over : g.kind == TrackKind::Video ? video - 1 : video;
-        if (project().tracks[g.track].locked) g.track = -1;
+        // A sticker dropped on a clip goes over it, not behind the last one.
+        if (m->hasFormat(mime::kSticker) && !ops::isFree(project().tracks[g.track], g.start, g.start + g.duration)) g.track = ops::overlayTrack(project(), g.start, g.start + g.duration);
+        if (g.track < 0 || project().tracks[g.track].locked) g.track = -1;
         else g.start = ops::nearestFreeStart(project().tracks[g.track], g.start, g.duration);
     }
     return g;
@@ -1022,7 +1080,7 @@ void TimelineView::dragMoveEvent(QDragMoveEvent* e)
     viewport()->update();
     e->setDropAction(Qt::CopyAction);
     // Stay in the drag over places that do not accept it, so moving on to a valid clip works.
-    e->setAccepted(m_ghost.has_value() || e->mimeData()->hasFormat(mime::kTransition));
+    e->setAccepted(m_ghost.has_value() || e->mimeData()->hasFormat(mime::kTransition) || e->mimeData()->hasFormat(mime::kEffect));
 }
 
 void TimelineView::dragLeaveEvent(QDragLeaveEvent*)
@@ -1039,6 +1097,13 @@ void TimelineView::dropEvent(QDropEvent* e)
     e->setDropAction(Qt::CopyAction);
     e->accept();
     const auto* m = e->mimeData();
+    if (g->effect) {
+        const auto type = EffectType(m->data(mime::kEffect).toInt());
+        if (g->replaces.isEmpty()) m_c->placeEffect(type, g->track, g->start);
+        else m_c->setEffectType(g->replaces, type);
+        setFocus();
+        return;
+    }
     if (g->transition) {
         const auto type = TransitionType(std::clamp(m->data(mime::kTransition).toInt(), 1, kTransitionCount - 1));
         if (g->replaces.isEmpty()) m_c->placeTransition(type, g->track, g->start);
@@ -1050,6 +1115,8 @@ void TimelineView::dropEvent(QDropEvent* e)
         m_c->addTextClip(m->data(mime::kText).toInt(), where);
     } else if (m->hasFormat(mime::kSound)) {
         m_c->addSound(QString::fromUtf8(m->data(mime::kSound)), where);
+    } else if (m->hasFormat(mime::kSticker)) {
+        m_c->addSticker(QString::fromUtf8(m->data(mime::kSticker)), where);
     } else if (m->hasFormat(mime::kAsset)) {
         // Several files dropped together line up one after another.
         auto next = where;

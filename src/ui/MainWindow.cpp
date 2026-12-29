@@ -299,7 +299,7 @@ bool MainWindow::openProject(const QString& path)
     }
     m_c.engine.pause();
     const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
-    const auto missing = std::count_if(p->assets.cbegin(), p->assets.cend(), [](const MediaAsset& a) { return a.missing && !SoundLibrary::fromPath(a.path); }); // those are made again
+    const auto missing = std::count_if(p->assets.cbegin(), p->assets.cend(), [](const MediaAsset& a) { return a.missing && !SoundLibrary::fromPath(a.path) && !StickerLibrary::fromPath(a.path); }); // those are made again
     m_c.session.reset(std::move(*p), clean);
     m_c.engine.seek(0);
     m_banner->hide();

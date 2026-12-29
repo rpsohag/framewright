@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Effects.h"
 #include "core/Types.h"
 
 #include <QColor>
@@ -103,6 +104,7 @@ struct Clip {
     bool duck = false; ///< gets quieter while clips without this flag can be heard
 
     QList<Transition> transitions; ///< sorted; never overlapping others on the track
+    QList<Effect> effects;         ///< likewise, among themselves
     TextStyle text;
 
     [[nodiscard]] TimeUs end() const { return start + duration; }
@@ -121,6 +123,19 @@ struct Track {
 
     bool operator==(const Track&) const = default;
 };
+
+/// A transition or an effect, with its place on the timeline.
+struct Block {
+    const Clip* clip = nullptr; ///< it is stored with this one
+    const Transition* transition = nullptr;
+    const Effect* effect = nullptr;
+    TimeUs start = 0;
+    TimeUs duration = 0;
+    [[nodiscard]] TimeUs end() const { return start + duration; }
+    [[nodiscard]] explicit operator bool() const { return clip != nullptr; }
+};
+/// The effect at a time on a track, or none.
+[[nodiscard]] Block effectAt(const Track& track, TimeUs t);
 
 struct Project {
     QString id;
@@ -141,6 +156,8 @@ struct Project {
     [[nodiscard]] Clip* clip(const QString& id);
     /// Null if there is no such transition. `carrier` receives the clip it is stored with.
     [[nodiscard]] const Transition* transition(const QString& id, const Clip** carrier = nullptr) const;
+    /// The transition or effect with this id.
+    [[nodiscard]] Block block(const QString& id) const;
     [[nodiscard]] int trackIndexOfClip(const QString& clipId) const;
     [[nodiscard]] int trackIndex(const QString& trackId) const;
     [[nodiscard]] TimeUs duration() const;

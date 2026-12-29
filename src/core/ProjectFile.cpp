@@ -113,6 +113,13 @@ QJsonObject clipToJson(const Clip& c)
                                 {"bold", t.bold}, {"italic", t.italic}, {"align", kAligns[std::clamp(t.align, 0, 2)]}, {"shadow", t.shadow},
                                 {"background", t.background}, {"backgroundColor", t.backgroundColor.name(QColor::HexArgb)}};
     }
+    if (!c.effects.isEmpty()) {
+        QJsonArray list;
+        for (const auto& e : c.effects)
+            if (const auto* info = effectInfo(e.type))
+                list.append(QJsonObject{{"id", e.id}, {"type", info->id}, {"amount", e.amount}, {"offset", qint64(e.offset)}, {"duration", qint64(e.duration)}});
+        o["effects"] = list;
+    }
     if (!c.transitions.isEmpty()) {
         QJsonArray list;
         for (const auto& t : c.transitions)
@@ -151,6 +158,20 @@ Clip clipFromJson(const QJsonObject& o)
     c.voice = readNumber(au, "voice", 0, -12, 12);
     c.treble = readNumber(au, "treble", 0, -12, 12);
     c.duck = au["duck"].toBool();
+    for (const auto v : o["effects"].toArray()) {
+        const auto eo = v.toObject();
+        const auto info = std::find_if(effectInfos().cbegin(), effectInfos().cend(), [&](const EffectInfo& i) { return i.id == eo["type"].toString(); });
+        if (info == effectInfos().cend()) continue;
+        Effect e{.id = eo["id"].toString(), .type = info->type, .amount = readNumber(eo, "amount", info->amount, 0, 1), .offset = eo["offset"].toInteger(), .duration = readTime(eo, "duration")};
+        if (!eo.contains("duration")) { // from when an effect was for a whole clip, and several could be on it
+            if (!c.effects.isEmpty()) continue;
+            e.offset = 0;
+            e.duration = c.duration;
+        }
+        if (e.id.isEmpty()) e.id = newId();
+        if (e.duration <= 0 || e.offset < -e.duration || e.offset >= c.duration) continue;
+        c.effects.append(e);
+    }
     QJsonArray transitions = o["transitions"].toArray();
     if (o.contains("transition")) transitions = {o["transition"]}; // version 1: at most one, always at the start of the clip
     for (const auto v : transitions) {

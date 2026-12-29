@@ -1,7 +1,7 @@
 # Framewright
 
-A video editor for Windows with a media bin, live preview, multitrack timeline, built-in music and sound effects, and
-MP4 export.
+A video editor for Windows with a media bin, live preview, multitrack timeline, picture effects, built-in
+music, sound effects and stickers, and MP4 export.
 Written in C++20 with Qt 6 Widgets, FFmpeg and Direct3D 11. Everything stays on your computer.
 
 ## Build and run
@@ -56,10 +56,20 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
 6. Select a clip with sound to edit it on the right: volume, fades, balance and equalizer. **Normalize** sets the volume for
    you, and **Lower under other sound** keeps background music out of the way of speech. On the timeline, drag the white
    dots at the ends of a clip to fade its sound in and out.
-7. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
+7. Open **Stickers** for 93 pictures in 10 categories: emoji, love, arrows and marks, social, words, shop and sale, party,
+   nature, food and animals. Pick a category or search, then click one to put it over the video at the playhead, or drag it
+   to the place you want on the picture. Drag it in the preview to move it and its corners to resize it; rotation and
+   opacity are on the right. For stickers of your own, import PNG files with a transparent background.
+8. Open **Effects** for eight picture effects: grainy crackle, old TV and RGB shear (retro), camera wiggle, rocket ascent and
+   next page (movement), heart drift and bokeh flash (light and love). Rest the mouse on one to see it move. Click it to add
+   it at the playhead, or drag it to any time over the clips. Effects sit in their own row above the clips, like transitions:
+   drag a block to move it and its edges to make it longer or shorter, also across cuts. Select it to change its kind,
+   strength and length on the right; Delete removes it. Each track has room for one effect at a time. Clicking or dropping
+   another one in the same place changes its kind.
+9. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
    Shift+F11 opens it in a separate window, for example on a second monitor, while you keep editing. Double-click the video
    or press F11 there to switch between window and full screen. The picture always keeps its shape.
-8. Press **Export** (Ctrl+E).
+10. Press **Export** (Ctrl+E).
 
 | Key | Action | Key | Action |
 |---|---|---|---|
@@ -76,7 +86,7 @@ to restore them on the next start.
 
 ## Limits
 
-- **Not available:** clip speed changes, keyframe animation, echo and noise removal, subtitle import, nested sequences, and
+- **Not available:** clip speed changes, keyframe animation, animated stickers, echo and noise removal, subtitle import, nested sequences, and
   recording. The program does not show buttons for them.
 - Export is H.264 video with AAC audio in MP4, 8-bit standard dynamic range. HDR footage is converted with a simple tone
   curve that has not been checked against reference footage.
@@ -92,6 +102,7 @@ to restore them on the next start.
 | Projects | Where you save them, as `.fwproj` ([format](docs/project-format.md)) |
 | Logs, backups, thumbnail and metadata database | `%LOCALAPPDATA%\Framewright` (Help > Open log folder) |
 | Built-in sounds, made the first time you play or use one | `%LOCALAPPDATA%\Framewright\sounds` (about 100 MB if you use them all; can be deleted, and is made again when needed) |
+| Built-in stickers, made the first time you use one | `%LOCALAPPDATA%\Framewright\stickers` (can be deleted, and is made again when needed) |
 | Window layout and preferences | `HKEY_CURRENT_USER\Software\Framewright` |
 
 Your media files are never changed.
@@ -103,8 +114,9 @@ Your media files are never changed.
 | `src/core` | Project model, file format, undo history, autosave, SQLite library, logging | Qt Core, SQL |
 | `src/timeline` | Edit operations as plain functions on the model: move, trim, split, snap | core |
 | `src/sounds` | The built-in music and sound effects, and the small synthesizer that makes them | core |
+| `src/stickers` | The built-in stickers: their drawings, and the white edge and shadow around them | core, Qt Svg |
 | `src/media` | The only code that calls FFmpeg for reading: probing, decoding, thumbnails, waveforms, plus the background import service | FFmpeg |
-| `src/render` | Direct3D 11 compositor, text, transitions, audio mixer. Shared by preview and export, so they match | media |
+| `src/render` | Direct3D 11 compositor, text, transitions, effects, audio mixer. Shared by preview and export, so they match | media |
 | `src/preview` | Playback clock and thread, WASAPI sound | render |
 | `src/export` | Encoding on a background thread | render, FFmpeg |
 | `src/ui` | Windows, panels and the timeline view | everything above |

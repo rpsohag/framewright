@@ -27,6 +27,10 @@ changed. All times are integer **microseconds**.
       "audio": { "volume": 1, "muted": false, "fadeIn": 0, "fadeOut": 0,          // volume 0 to 4
                  "balance": 0, "bass": 0, "voice": 0, "treble": 0,                // balance -1 to 1; the others -12 to 12 dB
                  "duck": false },                                                 // lowered while other clips have sound
+      "effects": [{                                                                 // optional
+        "id": "…", "type": "oldTv", "amount": 0.7,                                  // amount 0 to 1
+        "offset": 1000000, "duration": 3000000                                      // from the clip's start; may be negative
+      }],
       "transitions": [{                                                             // optional
         "id": "…", "type": "dissolve",
         "offset": -250000, "duration": 500000                                       // from the clip's start; may be negative
@@ -39,6 +43,11 @@ changed. All times are integer **microseconds**.
 Transition types: `dissolve`, `fadeBlack`, `fadeWhite`, `flash`, `blur`, `pushLeft`, `pushRight`, `pushUp`, `pushDown`,
 `cover`, `reveal`, `zoom`, `whipPan`, `spin`, `wipeLeft`, `wipeRight`, `wipeUp`, `wipeDown`, `wipeDiagonal`, `clock`,
 `split`, `blinds`, `iris`, `diamond`, `checker`, `glitch`, `pixelate`, `ripple`. An unknown type is read as no transition.
+
+Effect types: `grainyCrackle`, `oldTv`, `rgbShear`, `cameraWiggle`, `rocketAscent`, `nextPage`, `heartDrift`,
+`bokehFlash`. Unknown types are left out when reading. Effects lie over the clips of a video track, but not over each
+other, and may go across cuts. Each is stored with the clip that it covers most of. An effect without a `duration` comes
+from an earlier build and is for the whole clip; only the first of those is read.
 
 Transitions may lie anywhere over the clips of a video track, but not over each other. One that touches a cut is stored
 with the clip after the cut and has an `offset` of 0 or less; it blends the clip before the cut into the clip after it.
@@ -58,7 +67,8 @@ Clips with `"type": "text"` have a `text` object instead of `assetId`, `sourceIn
 - A file with a higher `formatVersion` is refused with a message asking to update the program.
 - Unknown keys are ignored; missing keys get defaults; numbers are clamped to their valid range.
 - Clips on one track must not overlap. Overlapping or empty clips are dropped, and the drop is logged.
-- An asset in a `Framewright/sounds` folder is a built-in sound. If it is missing, it is made again on this computer.
+- An asset in a `Framewright/sounds` or `Framewright/stickers` folder is a built-in sound or sticker. If it is missing, it is
+  made again on this computer.
 - An asset whose file is missing stays in the project and is marked offline until it is found or relinked.
 
 When changing the format incompatibly, raise `kFormatVersion` in `src/core/ProjectFile.h` and add a migration step in

@@ -121,21 +121,30 @@ std::optional<LibraryStore::CachedAsset> LibraryStore::findAsset(const QString& 
     a.audioCodec = q.value(8).toString();
     a.sampleRate = q.value(9).toInt();
     a.channels = q.value(10).toInt();
-    r.thumbnail.loadFromData(q.value(11).toByteArray(), "JPG");
+    r.thumbnail.loadFromData(q.value(11).toByteArray());
     return r;
+}
+
+static bool isTransparent(const QImage& img)
+{
+    if (!img.hasAlphaChannel()) return false;
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x)
+            if (qAlpha(img.pixel(x, y)) < 255) return true;
+    return false;
 }
 
 void LibraryStore::storeAsset(const MediaAsset& a, const QImage& thumbnail) const
 {
     if (!m_ok) return;
-    QByteArray jpg;
+    QByteArray picture;
     if (!thumbnail.isNull()) {
-        QBuffer buf(&jpg);
-        thumbnail.save(&buf, "JPG", 85);
+        QBuffer buf(&picture);
+        thumbnail.save(&buf, isTransparent(thumbnail) ? "PNG" : "JPG", isTransparent(thumbnail) ? -1 : 85); // JPEG would turn transparent parts black
     }
     (void)Connection(m_path).run(QStringLiteral("INSERT OR REPLACE INTO asset_cache VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
                                  {a.path, qint64(a.fileSize), qint64(a.modified), a.name, int(a.kind), qint64(a.duration), a.width, a.height,
-                                  a.fps, a.hasAudio, a.videoCodec, a.audioCodec, a.sampleRate, a.channels, jpg});
+                                  a.fps, a.hasAudio, a.videoCodec, a.audioCodec, a.sampleRate, a.channels, picture});
 }
 
 QByteArray LibraryStore::findPeaks(const QString& path, std::int64_t size, std::int64_t modified) const

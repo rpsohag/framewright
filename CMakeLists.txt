@@ -44,6 +44,7 @@ endif()
 # Model, edit operations, storage. No UI, no media libraries.
 add_library(fw_core STATIC
     src/core/Autosave.cpp src/core/Autosave.h
+    src/core/Effects.cpp src/core/Effects.h
     src/core/EditorSession.cpp src/core/EditorSession.h
     src/core/LibraryStore.cpp src/core/LibraryStore.h
     src/core/Log.cpp src/core/Log.h
@@ -59,6 +60,12 @@ add_library(fw_sounds STATIC
     src/sounds/SoundLibrary.cpp src/sounds/SoundLibrary.h
     src/sounds/Synth.cpp src/sounds/Synth.h)
 target_link_libraries(fw_sounds PUBLIC fw_core)
+
+# Built-in stickers, drawn on first use.
+add_library(fw_stickers STATIC
+    src/stickers/Artwork.cpp src/stickers/Artwork.h
+    src/stickers/StickerLibrary.cpp src/stickers/StickerLibrary.h)
+target_link_libraries(fw_stickers PUBLIC fw_core Qt6::Svg)
 
 # FFmpeg wrapper.
 add_library(fw_media STATIC
@@ -77,6 +84,8 @@ add_library(fw_engine STATIC
     src/render/Compositor.cpp src/render/Compositor.h
     src/render/TransitionPreviews.cpp src/render/TransitionPreviews.h
     src/render/D3D.cpp src/render/D3D.h
+    src/render/EffectPreviews.cpp src/render/EffectPreviews.h
+    src/render/EffectShaders.h
     src/render/Equalizer.cpp src/render/Equalizer.h
     src/render/Shaders.h
     src/render/SourceCache.cpp src/render/SourceCache.h

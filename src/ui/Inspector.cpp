@@ -58,6 +58,7 @@ Inspector::Inspector(Controller* c, QWidget* parent) : QFrame(parent), m_c(c)
     buildProject();
     buildText();
     buildTransform();
+    buildEffects();
     buildAudio();
     buildTransition();
     buildAdjust();
@@ -269,6 +270,58 @@ void Inspector::buildAdjust()
     for (auto* r : {m_brightness, m_contrast, m_saturation}) l->addWidget(r);
 }
 
+void Inspector::buildEffects()
+{
+    auto* l = section("Effect", &m_effectBox);
+    m_effect = new CalmComboBox;
+    m_effect->setObjectName("effectType");
+    m_effect->setAccessibleName("Effect");
+    QString category;
+    for (const auto& info : effectInfos()) {
+        if (!category.isEmpty() && info.category != category) m_effect->insertSeparator(m_effect->count());
+        category = info.category;
+        m_effect->addItem(info.name, int(info.type));
+    }
+    connect(m_effect, &QComboBox::activated, this, [this](int row) { m_c->setEffectType(m_c->session.selectedEffect(), EffectType(m_effect->itemData(row).toInt())); });
+    l->addWidget(m_effect);
+    m_effectAmount = new SliderRow("Strength", {0, 100, 1, 100, 0, "%"});
+    m_effectAmount->setObjectName("effectAmount");
+    connect(m_effectAmount, &SliderRow::valueEdited, this, [this](double v) {
+        const QString id = m_c->session.selectedEffect();
+        m_c->session.edit("Effect strength", [&](Project& p) { return ops::setEffectAmount(p, id, v / 100); }, "ea" + id);
+    });
+    m_effectDuration = new SliderRow("Length", {0.1, 60, 0.1, double(ops::kDefaultEffect) / kSecond, 1, " s"});
+    m_effectDuration->setObjectName("effectLength");
+    connect(m_effectDuration, &SliderRow::valueEdited, this, [this](double v) {
+        const QString id = m_c->session.selectedEffect();
+        const TimeUs end = m_c->session.project().block(id).start + micros(v);
+        m_c->session.edit("Effect length", [&](Project& p) { return ops::trimBlock(p, id, ops::Edge::End, end); }, "el" + id);
+    });
+    for (auto* row : {m_effectAmount, m_effectDuration}) {
+        connect(row, &SliderRow::editingFinished, this, [this] { m_c->session.sealMerge(); });
+        l->addWidget(row);
+    }
+    auto* hint = new QLabel("Drag the block on the timeline to move it, and its edges to change how long it lasts.");
+    hint->setObjectName("dim");
+    hint->setWordWrap(true);
+    l->addWidget(hint);
+    auto* remove = new QPushButton("Remove effect");
+    connect(remove, &QPushButton::clicked, m_c->actions.remove, &QAction::trigger);
+    l->addWidget(remove);
+}
+
+void Inspector::refreshEffect(const Block& b)
+{
+    const auto& p = m_c->session.project();
+    const auto* info = effectInfo(b.effect->type);
+    if (!info) return;
+    m_effectBox->setEnabled(!p.tracks[p.trackIndexOfClip(b.clip->id)].locked);
+    m_effect->setCurrentIndex(m_effect->findData(int(info->type)));
+    m_effectAmount->setMeaning(info->amountName, info->amount * 100);
+    m_effectAmount->setValue(b.effect->amount * 100);
+    m_effectDuration->setValue(seconds(b.duration));
+}
+
 void Inspector::buildAudio()
 {
     auto* l = section("Audio", &m_audioBox);
@@ -334,7 +387,7 @@ void Inspector::buildTransition()
     connect(m_transitionDuration, &SliderRow::valueEdited, this, [this](double v) {
         const Clip* c = nullptr;
         if (const auto* tr = currentTransition(&c))
-            m_c->session.edit("Transition length", [&, id = tr->id, end = c->start + tr->offset + micros(v)](Project& p) { return ops::trimTransition(p, id, ops::Edge::End, end); }, "tl" + tr->id);
+            m_c->session.edit("Transition length", [&, id = tr->id, end = c->start + tr->offset + micros(v)](Project& p) { return ops::trimBlock(p, id, ops::Edge::End, end); }, "tl" + tr->id);
     });
     connect(m_transitionDuration, &SliderRow::editingFinished, this, [this] { m_c->session.sealMerge(); });
     l->addWidget(m_transitionDuration);
@@ -370,7 +423,7 @@ void Inspector::alignToCut(double part)
 {
     const Clip* c = nullptr;
     if (const auto* tr = currentTransition(&c))
-        m_c->session.edit("Move transition", [&, id = tr->id, start = c->start - TimeUs(double(tr->duration) * part)](Project& p) { return ops::moveTransition(p, id, start); });
+        m_c->session.edit("Move transition", [&, id = tr->id, start = c->start - TimeUs(double(tr->duration) * part)](Project& p) { return ops::moveBlock(p, id, start); });
 }
 
 void Inspector::refreshTransition(const Clip& c, const Transition* tr)
@@ -420,11 +473,20 @@ void Inspector::refresh()
     };
     const Clip* carrier = nullptr;
     if (const auto* tr = p.transition(m_c->session.selectedTransition(), &carrier)) {
-        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_adjustBox, m_audioBox}) w->setVisible(false);
+        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_adjustBox, m_audioBox, m_effectBox}) w->setVisible(false);
         m_transitionBox->setVisible(true);
         m_subtitle->setWordWrap(false);
         setTitle(transitionName(tr->type), QStringLiteral("Transition on %1, at %2").arg(p.trackLabel(p.trackIndexOfClip(carrier->id)), formatTimecode(carrier->start + tr->offset, p.fps)));
         refreshTransition(*carrier, tr);
+        return;
+    }
+    const auto block = p.block(m_c->session.selectedBlock());
+    m_effectBox->setVisible(block.effect);
+    if (block.effect) {
+        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setVisible(false);
+        m_subtitle->setWordWrap(false);
+        setTitle(effectInfo(block.effect->type)->name, QStringLiteral("Effect on %1, at %2").arg(p.trackLabel(p.trackIndexOfClip(block.clip->id)), formatTimecode(block.start, p.fps)));
+        refreshEffect(block);
         return;
     }
     const bool visual = c && clipHasVideo(p, *c) && p.tracks[p.trackIndexOfClip(c->id)].kind == TrackKind::Video;

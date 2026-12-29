@@ -46,9 +46,11 @@ public:
 
     [[nodiscard]] const QSet<QString>& selection() const { return m_selection; }
     void select(const QSet<QString>& clipIds);
-    /// A transition is selected on its own, never together with clips.
-    [[nodiscard]] const QString& selectedTransition() const { return m_transition; }
-    void selectTransition(const QString& id);
+    /// A transition or effect is selected on its own, never together with clips.
+    [[nodiscard]] const QString& selectedBlock() const { return m_block; }
+    [[nodiscard]] QString selectedTransition() const { return m_project->block(m_block).transition ? m_block : QString(); }
+    [[nodiscard]] QString selectedEffect() const { return m_project->block(m_block).effect ? m_block : QString(); }
+    void selectBlock(const QString& id);
 
     [[nodiscard]] QString path() const { return m_path; }
     [[nodiscard]] bool isDirty() const { return m_dirty; }
@@ -80,7 +82,7 @@ private:
     QList<Entry> m_redo;
     QString m_mergeKey;
     QSet<QString> m_selection;
-    QString m_transition;
+    QString m_block;
     QString m_path;
     bool m_dirty = false;
     quint64 m_revision = 0;

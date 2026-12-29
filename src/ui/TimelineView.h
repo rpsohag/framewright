@@ -26,8 +26,8 @@ public:
     [[nodiscard]] TimeUs timeAt(double x) const;
     [[nodiscard]] QRectF clipRect(const QString& clipId) const;
     [[nodiscard]] QRectF trackRect(int index) const;
-    /// Block of a transition, in the row above its track.
-    [[nodiscard]] QRectF transitionRect(const QString& id) const;
+    /// Block of a transition or effect, in its row above the track.
+    [[nodiscard]] QRectF blockRect(const QString& id) const;
     [[nodiscard]] QRectF headerButton(int track, int button) const; ///< 0 mute, 1 hide (video), 2 lock
     /// Dot that sets the length of a sound's fade. Empty if the clip has none or is too narrow.
     [[nodiscard]] QRectF fadeHandle(const QString& clipId, ops::Edge edge) const;
@@ -54,13 +54,13 @@ protected:
     bool viewportEvent(QEvent* e) override;
 
 private:
-    enum class Drag { None, Scrub, Press, Move, TrimStart, TrimEnd, FadeIn, FadeOut, TransitionPress, TransitionMove, TransitionTrimStart, TransitionTrimEnd, Marquee };
-    enum class Part { None, Ruler, Header, Lane, Body, StartEdge, EndEdge, FadeIn, FadeOut, Transition, TransitionStart, TransitionEnd };
+    enum class Drag { None, Scrub, Press, Move, TrimStart, TrimEnd, FadeIn, FadeOut, BlockPress, BlockMove, BlockTrimStart, BlockTrimEnd, Marquee };
+    enum class Part { None, Ruler, Header, Lane, Body, StartEdge, EndEdge, FadeIn, FadeOut, Block, BlockStart, BlockEnd };
     struct Hit {
         Part part = Part::None;
         int track = -1;
         QString clip;
-        QString transition;
+        QString block; ///< transition or effect
         int button = -1;
     };
     struct DropGhost {
@@ -69,25 +69,29 @@ private:
         TimeUs start = 0;
         TimeUs duration = 0;
         bool transition = false;
-        QString replaces; ///< existing transition under the mouse, whose kind will change
+        bool effect = false;
+        QString replaces; ///< existing transition or effect under the mouse, whose kind will change
     };
 
     [[nodiscard]] const Project& project() const { return m_c->session.project(); }
     [[nodiscard]] Hit hitTest(QPointF pos) const;
     [[nodiscard]] int trackAtY(double y) const; ///< -1 if none
     [[nodiscard]] double contentHeight() const;
-    [[nodiscard]] double transitionRowHeight(int track) const; ///< 0 if the track has no transitions
+    /// Above the clips of a track are a row of effects and a row of transitions, each only if there are any.
+    [[nodiscard]] bool hasBlocks(int track, bool effects) const;
+    [[nodiscard]] double blockRowsHeight(int track) const;
+    [[nodiscard]] double blockRowTop(int track, bool effects) const; ///< where the row is, or would be over the clips
     void updateScrollBars();
     void updateCursor(const Hit& h);
     void dragTo(QPointF pos, Qt::KeyboardModifiers mods);
     void cancelDrag();
     void ensurePlayheadVisible(TimeUs t);
-    void revealSelectedTrack(); ///< scrolls up or down to a clip that was just added
+    void revealSelectedTrack(); ///< scrolls up or down to a clip or block that was just added
     [[nodiscard]] TimeUs snapThreshold() const { return TimeUs(8.0 / m_pps * kSecond); }
     [[nodiscard]] std::optional<DropGhost> ghostFor(const QMimeData* m, QPointF pos) const;
 
     void paintRuler(QPainter& p) const;
-    void paintTransition(QPainter& p, const Transition& tr, bool dimmed) const;
+    void paintBlock(QPainter& p, const QString& id, bool dimmed) const;
     void paintHeader(QPainter& p, int track) const;
     void paintClip(QPainter& p, const Clip& c, const QRectF& r, bool locked, bool dimmed) const;
 

@@ -1,0 +1,39 @@
+#pragma once
+
+#include "core/Types.h"
+
+#include <QList>
+#include <QString>
+
+namespace fw {
+
+/// Picture effects. The numbers are shared with render/EffectShaders.h.
+enum class EffectType { None, GrainyCrackle, OldTv, RgbShear, CameraWiggle, RocketAscent, NextPage, HeartDrift, BokehFlash };
+inline constexpr int kEffectCount = 9; ///< with None
+
+/// A block on the track's effects row: it changes the pictures of the track while it lasts, also across cuts. It is stored
+/// with the clip that it covers most of, so that it travels with it, at `offset` from that clip's start.
+struct Effect {
+    QString id;
+    EffectType type = EffectType::None;
+    double amount = 1; ///< 0..1
+    TimeUs offset = 0;
+    TimeUs duration = 0;
+    bool operator==(const Effect&) const = default;
+};
+
+struct EffectInfo {
+    EffectType type;
+    QString id; ///< in project files
+    QString name;
+    QString category;
+    QString keywords;   ///< other words to find it by
+    QString amountName; ///< what the slider is called
+    double amount;      ///< to start with
+};
+
+/// Every effect except None, category by category.
+[[nodiscard]] const QList<EffectInfo>& effectInfos();
+[[nodiscard]] const EffectInfo* effectInfo(EffectType type); ///< null for None
+
+} // namespace fw

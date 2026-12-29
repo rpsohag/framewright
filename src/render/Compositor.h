@@ -5,7 +5,10 @@
 #include "render/SourceCache.h"
 
 #include <QTransform>
+#include <cstdint>
+#include <map>
 #include <memory>
+#include <vector>
 
 namespace fw {
 
@@ -26,6 +29,10 @@ public:
     void drawOutline(ID3D11RenderTargetView* dst, int dstWidth, int dstHeight, const QPolygonF& quad, QColor color, double thickness, bool handles);
     /// One frame of a transition between two opaque pictures of the same size, for previews in the interface.
     [[nodiscard]] QImage transitionFrame(TransitionType type, double progress, const QImage& from, const QImage& to);
+    /// A picture with one effect on it, `seconds` after it started.
+    [[nodiscard]] QImage effectFrame(const Effect& effect, double seconds, const QImage& picture);
+    /// Compiles all effects, for any compositor, on several threads. Without this each is compiled when it is first shown.
+    static void prepareEffects();
     /// Splits a BGRA target into NV12-style luma and half-size chroma planes for the encoder.
     void convertToYuv(const RenderTarget& src, const RenderTarget& luma, const RenderTarget& chroma);
 
@@ -39,11 +46,20 @@ private:
 
     explicit Compositor(D3DDevice device) : m_d3d(std::move(device)) {}
     bool init(QString* error);
-    void drawClip(const Project& p, const Clip& c, TimeUs t, const RenderTarget& out);
+    void drawClip(const Project& p, const Clip& c, TimeUs t, const Block& effect, const RenderTarget& out);
     void drawQuad(ID3D11RenderTargetView* rtv, int w, int h, const Vertex (&v)[4], const Params& params, ID3D11PixelShader* ps,
                   ID3D11ShaderResourceView* t0, ID3D11ShaderResourceView* t1, bool blend);
     void blendTransition(TransitionType type, double progress, ID3D11ShaderResourceView* from, ID3D11ShaderResourceView* to, const RenderTarget& out);
     void ensureLayers(int w, int h);
+    /// A picture without and with an effect.
+    struct EffectLayers {
+        RenderTarget a, b;
+        std::uint64_t lastUsed = 0;
+    };
+    [[nodiscard]] EffectLayers* effectLayers(int w, int h);
+    [[nodiscard]] ID3D11PixelShader* effectShader(EffectType type);
+    /// Applies it to `layers.a`; returns the layer with the result.
+    [[nodiscard]] const RenderTarget& applyEffect(const Effect& effect, double seconds, EffectLayers& layers);
 
     D3DDevice m_d3d;
     std::unique_ptr<SourceCache> m_sources;
@@ -55,6 +71,9 @@ private:
     ComPtr<ID3D11BlendState> m_blend;
     ComPtr<ID3D11RasterizerState> m_raster;
     RenderTarget m_layerA, m_layerB;
+    std::vector<EffectLayers> m_effectLayers; ///< by size
+    std::uint64_t m_effectUse = 0;
+    std::map<EffectType, ComPtr<ID3D11PixelShader>> m_effects; ///< null: did not work
 };
 
 } // namespace fw

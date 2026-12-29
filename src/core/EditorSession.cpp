@@ -15,7 +15,7 @@ void EditorSession::reset(Project project, const QString& path, bool dirty)
     m_mergeKey.clear();
     m_previewBase.reset();
     m_selection.clear();
-    m_transition.clear();
+    m_block.clear();
     m_path = path;
     m_dirty = dirty;
     m_project = std::make_shared<Project>(std::move(project));
@@ -47,8 +47,8 @@ void EditorSession::pruneSelection()
     QSet<QString> kept;
     for (const auto& id : m_selection)
         if (m_project->clip(id)) kept.insert(id);
-    const bool gone = !m_transition.isEmpty() && !m_project->transition(m_transition);
-    if (gone) m_transition.clear();
+    const bool gone = !m_block.isEmpty() && !m_project->block(m_block);
+    if (gone) m_block.clear();
     if (kept != m_selection || gone) {
         m_selection = kept;
         emit selectionChanged();
@@ -165,18 +165,18 @@ void EditorSession::redo()
 
 void EditorSession::select(const QSet<QString>& clipIds)
 {
-    if (clipIds == m_selection && m_transition.isEmpty()) return;
+    if (clipIds == m_selection && m_block.isEmpty()) return;
     m_selection = clipIds;
-    m_transition.clear();
+    m_block.clear();
     m_mergeKey.clear();
     emit selectionChanged();
 }
 
-void EditorSession::selectTransition(const QString& id)
+void EditorSession::selectBlock(const QString& id)
 {
-    if (id == m_transition || !m_project->transition(id)) return;
+    if (id == m_block || !m_project->block(id)) return;
     m_selection.clear();
-    m_transition = id;
+    m_block = id;
     m_mergeKey.clear();
     emit selectionChanged();
 }

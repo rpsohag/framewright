@@ -8,7 +8,9 @@
 
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QPainter>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QWindow>
 
@@ -118,6 +120,50 @@ private slots:
         QVERIFY(isColour(render(p, 0).pixel(320, 180), 0xE0, 0x20, 0x20));
     }
 
+    void stillPicturesScaleSmoothly()
+    {
+        QTemporaryDir dir;
+        const auto still = [&](Project& p, const QImage& img, const char* name) {
+            const QString path = dir.filePath(name);
+            if (!img.save(path)) qFatal("save");
+            auto r = MediaProbe::probe(path);
+            r.asset.id = newId();
+            p.assets.append(r.asset);
+            return r.asset;
+        };
+        // Fine black and white lines, much finer than the output: grey all over, not a pattern of its own.
+        QImage lines(3000, 1500, QImage::Format_RGB32);
+        for (int y = 0; y < lines.height(); ++y)
+            for (int x = 0; x < lines.width(); ++x) lines.setPixel(x, y, x / 2 % 2 ? 0xffffffff : 0xff000000);
+        Project p = Project::create();
+        ops::addClipAt(p, ops::makeAssetClip(p, still(p, lines, "lines.png")), 0);
+        p.tracks[0].clips[0].scale = 0.5;
+        QImage img = render(p, 0);
+        for (int x = 200; x < 440; ++x) QVERIFY2(std::abs(qGreen(img.pixel(x, 180)) - 128) < 20, qPrintable(QStringLiteral("%1: %2").arg(x).arg(qGreen(img.pixel(x, 180)))));
+
+        // A white disc on transparency over white: its edge must not show the black behind transparent pixels.
+        QImage disc(1000, 1000, QImage::Format_ARGB32);
+        disc.fill(Qt::transparent);
+        {
+            QPainter q(&disc);
+            q.setRenderHint(QPainter::Antialiasing);
+            q.setPen(Qt::NoPen);
+            q.setBrush(Qt::white);
+            q.drawEllipse(100, 100, 800, 800);
+        }
+        QImage white(640, 360, QImage::Format_RGB32);
+        white.fill(Qt::white);
+        p = Project::create();
+        ops::addClipAt(p, ops::makeAssetClip(p, still(p, white, "white.png")), 0);
+        const auto id = ops::insertOnNewTrack(p, ops::makeAssetClip(p, still(p, disc, "disc.png")), 0);
+        p.clip(id)->scale = 0.37;
+        img = render(p, 0);
+        int darkest = 255;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x) darkest = std::min(darkest, qGreen(img.pixel(x, y)));
+        QVERIFY2(darkest >= 252, qPrintable(QString::number(darkest)));
+    }
+
     void rotatedSourceIsUpright()
     {
         Project p = Project::create();
@@ -210,13 +256,13 @@ private slots:
         QVERIFY(isColour(centre(cut + kSecond / 2), 0x20, 0x40, 0xE0));
         // Inside one clip, as an effect.
         ops::setTransitionType(p, tr, TransitionType::FadeBlack);
-        ops::moveTransition(p, tr, kSecond);
+        ops::moveBlock(p, tr, kSecond);
         QVERIFY(isColour(centre(kSecond + kSecond / 2), 0, 0, 0, 16));
         QVERIFY(isColour(centre(2 * kSecond), 0xE0, 0x20, 0x20));
         QVERIFY(isColour(centre(cut), 0x20, 0x40, 0xE0));
         // At the end of the last clip, going out to nothing.
         ops::setTransitionType(p, tr, TransitionType::Dissolve);
-        ops::moveTransition(p, tr, end);
+        ops::moveBlock(p, tr, end);
         QVERIFY(isColour(centre(end - kSecond), 0x20, 0x40, 0xE0, 10));
         QVERIFY(isColour(centre(end - kSecond / 2), 0x10, 0x20, 0x70, 14));
     }
@@ -246,9 +292,9 @@ private slots:
         QVERIFY(level(cut - 400000) > 0.1f * full && level(cut - 400000) < 0.6f * full);
         QVERIFY(level(cut + 550000) > 0.9f * full);
         // In the middle of a clip it leaves the sound alone; at the end it fades it out.
-        ops::moveTransition(p, tr, cut + 600000);
+        ops::moveBlock(p, tr, cut + 600000);
         QVERIFY(level(cut + kSecond) > 0.9f * full);
-        ops::moveTransition(p, tr, cut + 5 * kSecond);
+        ops::moveBlock(p, tr, cut + 5 * kSecond);
         QVERIFY(level(cut + 1900000) < 0.3f * full);
     }
 
