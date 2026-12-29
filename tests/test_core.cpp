@@ -197,6 +197,21 @@ private slots:
         QVERIFY(!f.p.tracks[1].clips[0].muted);
     }
 
+    void fadesStayInsideTheClip()
+    {
+        Fixture f;
+        const auto a = f.add(0);
+        const TimeUs length = f.p.clip(a)->duration;
+        QVERIFY(ops::setFade(f.p, a, ops::Edge::Start, kSecond));
+        QVERIFY(ops::setFade(f.p, a, ops::Edge::End, length)); // only as long as the other fade leaves room for
+        QCOMPARE(f.p.clip(a)->fadeIn, kSecond);
+        QCOMPARE(f.p.clip(a)->fadeOut, length - kSecond);
+        QVERIFY(ops::setFade(f.p, a, ops::Edge::Start, -kSecond));
+        QCOMPARE(f.p.clip(a)->fadeIn, 0);
+        f.p.tracks[0].locked = true;
+        QVERIFY(!ops::setFade(f.p, a, ops::Edge::Start, kSecond));
+    }
+
     void copyPasteAcrossTracks()
     {
         Fixture f;
@@ -368,6 +383,7 @@ private slots:
         ops::addTransition(f.p, 0, TransitionType::Glitch, kSecond);
         auto* c = f.p.clip(a);
         c->posX = 0.25, c->scale = 1.5, c->volume = 0.4, c->fadeIn = 300000, c->saturation = -0.5;
+        c->balance = -0.25, c->bass = 6, c->voice = -3.5, c->treble = 12, c->duck = true;
         ops::addClipAt(f.p, ops::makeTextClip(f.p, {.text = QString::fromUtf8("Zażółć 日本語 \"quoted\"\nline"), .color = QColor(1, 2, 3, 4), .align = 2}), 0);
         QTemporaryDir dir;
         QString error;

@@ -272,13 +272,44 @@ void Inspector::buildAdjust()
 void Inspector::buildAudio()
 {
     auto* l = section("Audio", &m_audioBox);
-    m_volume = bind(new SliderRow("Volume", {0, 200, 1, 100, 0, "%"}), "Volume", [](Clip& c, double v) { c.volume = v / 100; });
-    m_fadeIn = bind(new SliderRow("Fade in", {0, 10, 0.1, 0, 1, " s"}), "Fade in", [](Clip& c, double v) { c.fadeIn = std::min(micros(v), c.duration); });
-    m_fadeOut = bind(new SliderRow("Fade out", {0, 10, 0.1, 0, 1, " s"}), "Fade out", [](Clip& c, double v) { c.fadeOut = std::min(micros(v), c.duration); });
-    for (auto* r : {m_volume, m_fadeIn, m_fadeOut}) l->addWidget(r);
+    m_volume = bind(new SliderRow("Volume", {0, kMaxVolume * 100, 1, 100, 0, "%"}), "Volume", [](Clip& c, double v) { c.volume = v / 100; });
+    m_fadeIn = bind(new SliderRow("Fade in", {0, 10, 0.1, 0, 1, " s"}), "Fade in", [](Clip& c, double v) { c.fadeIn = std::clamp<TimeUs>(micros(v), 0, c.duration - std::min(c.fadeOut, c.duration)); });
+    m_fadeOut = bind(new SliderRow("Fade out", {0, 10, 0.1, 0, 1, " s"}), "Fade out", [](Clip& c, double v) { c.fadeOut = std::clamp<TimeUs>(micros(v), 0, c.duration - std::min(c.fadeIn, c.duration)); });
+    m_balance = bind(new SliderRow("Balance", {-100, 100, 1, 0}), "Balance", [](Clip& c, double v) { c.balance = v / 100; });
+    m_balance->setToolTip("Left to right");
+    for (auto* r : {m_volume, m_fadeIn, m_fadeOut, m_balance}) l->addWidget(r);
     m_mute = new QCheckBox("Mute this clip");
     connect(m_mute, &QCheckBox::clicked, this, [this](bool on) { editClip(on ? "Mute clip" : "Unmute clip", [=](Clip& c) { c.muted = on; }); });
     l->addWidget(m_mute);
+    m_duck = new QCheckBox("Lower under other sound");
+    m_duck->setToolTip("For background music: turns this clip down while speech or other clips can be heard");
+    connect(m_duck, &QCheckBox::clicked, this, [this](bool on) { editClip("Lower under other sound", [=](Clip& c) { c.duck = on; }); });
+    l->addWidget(m_duck);
+    auto* tone = new QLabel("Equalizer");
+    tone->setObjectName("sectionTitle");
+    tone->setContentsMargins(0, 6, 0, 0);
+    l->addWidget(tone);
+    m_bass = bind(new SliderRow("Bass", {-12, 12, 0.5, 0, 1, " dB"}), "Bass", [](Clip& c, double v) { c.bass = v; });
+    m_voice = bind(new SliderRow("Voice", {-12, 12, 0.5, 0, 1, " dB"}), "Voice", [](Clip& c, double v) { c.voice = v; });
+    m_voice->setToolTip("Raise it to make speech clearer, lower it to keep music out of the way of speech");
+    m_treble = bind(new SliderRow("Treble", {-12, 12, 0.5, 0, 1, " dB"}), "Treble", [](Clip& c, double v) { c.treble = v; });
+    for (auto* r : {m_bass, m_voice, m_treble}) l->addWidget(r);
+    auto* row = new QHBoxLayout;
+    auto* normalize = new QPushButton("Normalize");
+    normalize->setToolTip(m_c->actions.normalize->toolTip());
+    connect(normalize, &QPushButton::clicked, m_c->actions.normalize, &QAction::trigger);
+    auto* reset = new QPushButton("Reset");
+    reset->setToolTip("Back to the original sound");
+    connect(reset, &QPushButton::clicked, this, [this] {
+        editClip("Reset audio", [](Clip& c) {
+            c.volume = 1;
+            c.fadeIn = c.fadeOut = 0;
+            c.balance = c.bass = c.voice = c.treble = 0;
+            c.muted = c.duck = false;
+        });
+    });
+    for (auto* b : {normalize, reset}) row->addWidget(b, 1);
+    l->addLayout(row);
 }
 
 void Inspector::buildTransition()
@@ -456,7 +487,12 @@ void Inspector::refresh()
     m_volume->setValue(c->volume * 100);
     m_fadeIn->setValue(seconds(c->fadeIn));
     m_fadeOut->setValue(seconds(c->fadeOut));
+    m_balance->setValue(c->balance * 100);
+    m_bass->setValue(c->bass);
+    m_voice->setValue(c->voice);
+    m_treble->setValue(c->treble);
     m_mute->setChecked(c->muted);
+    m_duck->setChecked(c->duck);
     if (visual) refreshTransition(*c, currentTransition());
 }
 

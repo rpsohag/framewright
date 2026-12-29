@@ -3,6 +3,7 @@
 #include "ui/Controller.h"
 
 #include <QMainWindow>
+#include <QPointer>
 
 class QLabel;
 class QLineEdit;
@@ -14,6 +15,7 @@ namespace fw {
 
 class Banner;
 class Inspector;
+class PlayerWindow;
 class PreviewPanel;
 class TimelinePanel;
 
@@ -47,6 +49,7 @@ private:
     void exportDialog();
     void refreshTitle();
     void refreshRecents();
+    void openPlayer(bool fullScreen);
     void showShortcuts();
     void showAbout();
 
@@ -57,6 +60,7 @@ private:
     QLabel* m_state;
     Banner* m_banner;
     PreviewPanel* m_preview;
+    QPointer<PlayerWindow> m_player; ///< null unless open
     Inspector* m_inspector;
     TimelinePanel* m_timeline;
     QSplitter *m_columns, *m_rows;

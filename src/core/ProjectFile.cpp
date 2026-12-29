@@ -105,7 +105,8 @@ QJsonObject clipToJson(const Clip& c)
         o["assetId"] = c.assetId;
         o["sourceIn"] = qint64(c.sourceIn);
         o["adjust"] = QJsonObject{{"brightness", c.brightness}, {"contrast", c.contrast}, {"saturation", c.saturation}};
-        o["audio"] = QJsonObject{{"volume", c.volume}, {"muted", c.muted}, {"fadeIn", qint64(c.fadeIn)}, {"fadeOut", qint64(c.fadeOut)}};
+        o["audio"] = QJsonObject{{"volume", c.volume}, {"muted", c.muted}, {"fadeIn", qint64(c.fadeIn)}, {"fadeOut", qint64(c.fadeOut)},
+                                 {"balance", c.balance}, {"bass", c.bass}, {"voice", c.voice}, {"treble", c.treble}, {"duck", c.duck}};
     } else {
         const auto& t = c.text;
         o["text"] = QJsonObject{{"content", t.text}, {"family", t.family}, {"size", t.size}, {"color", t.color.name(QColor::HexArgb)},
@@ -141,10 +142,15 @@ Clip clipFromJson(const QJsonObject& o)
     c.contrast = readNumber(adj, "contrast", 0, -1, 1);
     c.saturation = readNumber(adj, "saturation", 0, -1, 1);
     const auto au = o["audio"].toObject();
-    c.volume = readNumber(au, "volume", 1, 0, 2);
+    c.volume = readNumber(au, "volume", 1, 0, kMaxVolume);
     c.muted = au["muted"].toBool();
     c.fadeIn = readTime(au, "fadeIn");
     c.fadeOut = readTime(au, "fadeOut");
+    c.balance = readNumber(au, "balance", 0, -1, 1);
+    c.bass = readNumber(au, "bass", 0, -12, 12);
+    c.voice = readNumber(au, "voice", 0, -12, 12);
+    c.treble = readNumber(au, "treble", 0, -12, 12);
+    c.duck = au["duck"].toBool();
     QJsonArray transitions = o["transitions"].toArray();
     if (o.contains("transition")) transitions = {o["transition"]}; // version 1: at most one, always at the start of the clip
     for (const auto v : transitions) {

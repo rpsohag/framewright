@@ -5,6 +5,8 @@
 #include "core/LibraryStore.h"
 #include "media/MediaService.h"
 #include "preview/PlaybackEngine.h"
+#include "preview/SoundPlayer.h"
+#include "sounds/SoundLibrary.h"
 #include "timeline/EditOps.h"
 
 #include <QAction>
@@ -25,6 +27,7 @@ namespace mime {
 inline const QString kAsset = QStringLiteral("application/x-framewright-asset");           // ids, newline separated
 inline const QString kText = QStringLiteral("application/x-framewright-text");             // preset index
 inline const QString kTransition = QStringLiteral("application/x-framewright-transition"); // TransitionType as int
+inline const QString kSound = QStringLiteral("application/x-framewright-sound");           // SoundLibrary id
 } // namespace mime
 
 /// Ties the document, media, playback and commands together for the widgets. Widgets talk to this, not to each other.
@@ -47,14 +50,17 @@ public:
     EditorSession session;
     MediaService media;
     PlaybackEngine engine;
+    SoundLibrary sounds;
+    SoundPlayer soundPlayer; ///< for listening to library sounds
     Autosave autosave;
 
     struct {
         QAction *undo, *redo, *cut, *copy, *paste, *duplicate, *selectAll, *deselect;
-        QAction *split, *trimLeft, *trimRight, *remove, *rippleDelete, *detachAudio, *snap;
+        QAction *split, *trimLeft, *trimRight, *remove, *rippleDelete, *detachAudio, *normalize, *snap;
         QAction *addText, *addVideoTrack, *addAudioTrack;
         QAction *playPause, *previousFrame, *nextFrame, *back, *forward, *toStart, *toEnd;
         QAction *zoomIn, *zoomOut, *zoomFit; ///< connected by the timeline
+        QAction *playFullScreen, *playerWindow; ///< connected by the main window
     } actions{};
 
     void importFiles(const QStringList& paths, const std::optional<Placement>& placement = std::nullopt);
@@ -66,6 +72,9 @@ public:
     void removeAssets(const QStringList& assetIds);
     void relink(const QString& assetId, const QString& path);
     void refreshMissing();
+
+    /// Puts a sound from the built-in library on the timeline as soon as its file is ready; at the playhead by default.
+    void addSound(const QString& soundId, const std::optional<Placement>& where = std::nullopt);
 
     [[nodiscard]] static const QList<TextPreset>& textPresets();
     void addTextClip(int preset, const std::optional<Placement>& where = std::nullopt);
@@ -89,10 +98,15 @@ private:
     void createActions();
     void updateActions();
     void onImported(const MediaAsset& asset);
+    /// Sets each selected clip's volume so that its loudest moment is just below the maximum.
+    void normalizeSelection();
+    /// Library sounds a project refers to but this computer does not have yet are made again.
+    void restoreSounds();
     QString insertAsset(Project& p, const MediaAsset& a, const Placement& where) const;
 
     std::vector<ops::CopiedClip> m_clipboard;
-    QHash<QString, Placement> m_placements; ///< by cleaned path
+    QHash<QString, QList<Placement>> m_placements;      ///< by cleaned path
+    QHash<QString, QList<Placement>> m_soundPlacements; ///< by sound id
     QHash<QString, QString> m_relinks;      ///< cleaned path -> asset id waiting for it
     QStringList m_importErrors;
 };

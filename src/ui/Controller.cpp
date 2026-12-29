@@ -37,6 +37,17 @@ Controller::Controller(QObject* parent)
         if (errors.size() > 4) text += QStringLiteral("<br>…and %1 more. Details are in the log (Help menu).").arg(errors.size() - 4);
         emit notify(Level::Error, text);
     });
+    connect(&sounds, &SoundLibrary::ready, this, [this](const QString& id, const QString& path) {
+        const auto assets = session.project().assets;
+        for (const auto& a : assets)
+            if (const auto* s = a.missing ? SoundLibrary::fromPath(a.path) : nullptr; s && s->id == id) relink(a.id, path);
+        for (const auto& where : m_soundPlacements.take(id)) importFiles({path}, where);
+    });
+    connect(&sounds, &SoundLibrary::failed, this, [this](const QString& id, const QString& message) {
+        m_soundPlacements.remove(id);
+        emit notify(Level::Error, message.toHtmlEscaped());
+    });
+    connect(&session, &EditorSession::assetsChanged, this, &Controller::restoreSounds);
     connect(&engine, &PlaybackEngine::warning, this, [this](const QString& m) { emit notify(Level::Warning, m.toHtmlEscaped()); });
     connect(&engine, &PlaybackEngine::fatalError, this, [this](const QString& m) { emit notify(Level::Error, m.toHtmlEscaped()); });
     connect(&engine, &PlaybackEngine::playingChanged, this, [this](bool playing) {
@@ -136,6 +147,8 @@ void Controller::createActions()
     });
     A.detachAudio->setShortcuts(QList<QKeySequence>{}); // Ctrl+Shift+S is Save As
     A.detachAudio->setToolTip("Detach audio");
+    A.normalize = make("volume", "Normalize volume", {}, [this] { normalizeSelection(); });
+    A.normalize->setToolTip("Set the volume so that the loudest moment is just below the maximum");
     A.snap = make("snap", "Snapping", {QKeySequence(Qt::Key_N)}, [] {});
     A.snap->setCheckable(true);
     A.snap->setChecked(true);
@@ -159,6 +172,8 @@ void Controller::createActions()
     });
     A.zoomIn = make("zoom-in", "Zoom in", {QKeySequence(Qt::CTRL | Qt::Key_Equal), QKeySequence(Qt::CTRL | Qt::Key_Plus)}, [] {});
     A.zoomOut = make("zoom-out", "Zoom out", {QKeySequence(Qt::CTRL | Qt::Key_Minus)}, [] {});
+    A.playFullScreen = make("fullscreen", "Play full screen", {QKeySequence(Qt::Key_F11)}, [] {});
+    A.playerWindow = make("pop-out", "Open video in its own window", {QKeySequence(Qt::SHIFT | Qt::Key_F11)}, [] {});
     A.zoomFit = make("fit", "Fit timeline", {QKeySequence(Qt::SHIFT | Qt::Key_Z)}, [] {});
 }
 
@@ -172,11 +187,15 @@ void Controller::updateActions()
     A.redo->setEnabled(session.canRedo());
     A.redo->setText(session.canRedo() ? QStringLiteral("Redo %1").arg(session.redoLabel().toLower()) : QStringLiteral("Redo"));
     for (auto* a : {A.cut, A.copy, A.duplicate, A.remove, A.rippleDelete, A.deselect}) a->setEnabled(any);
-    for (auto* a : {A.split, A.trimLeft, A.trimRight, A.selectAll, A.playPause, A.previousFrame, A.nextFrame, A.back, A.forward, A.toStart, A.toEnd, A.zoomFit})
+    for (auto* a : {A.split, A.trimLeft, A.trimRight, A.selectAll, A.playPause, A.previousFrame, A.nextFrame, A.back, A.forward, A.toStart, A.toEnd, A.zoomFit, A.playFullScreen, A.playerWindow})
         a->setEnabled(content);
     if (!session.selectedTransition().isEmpty())
         for (auto* a : {A.remove, A.deselect}) a->setEnabled(true);
     A.paste->setEnabled(!m_clipboard.empty());
+    A.normalize->setEnabled(std::any_of(session.selection().cbegin(), session.selection().cend(), [this](const QString& id) {
+        const auto* k = session.project().clip(id);
+        return k && clipHasAudio(session.project(), *k);
+    }));
     const auto* c = selectedClip();
     A.detachAudio->setEnabled(c && clipHasVideo(session.project(), *c) && clipHasAudio(session.project(), *c)
                               && session.project().tracks[session.project().trackIndexOfClip(c->id)].kind == TrackKind::Video);
@@ -214,7 +233,10 @@ void Controller::importFiles(const QStringList& paths, const std::optional<Place
             if (placement) placeAsset(it->id, *placement); // already in the bin
             continue;
         }
-        if (placement) m_placements[clean] = *placement;
+        if (placement) {
+            m_placements[clean].append(*placement);
+            if (m_placements[clean].size() > 1) continue; // its import is already under way
+        }
         fresh.append(path);
     }
     if (!fresh.isEmpty()) media.import(fresh);
@@ -245,11 +267,46 @@ void Controller::onImported(const MediaAsset& imported)
         id = a.id = newId();
         assets.append(a);
     });
-    if (const auto it = m_placements.constFind(a.path); it != m_placements.cend()) {
-        const Placement where = *it;
-        m_placements.erase(it);
-        placeAsset(id, where);
+    for (const auto& where : m_placements.take(a.path)) placeAsset(id, where);
+}
+
+void Controller::addSound(const QString& soundId, const std::optional<Placement>& where)
+{
+    if (!SoundLibrary::find(soundId)) return;
+    m_soundPlacements[soundId].append(where.value_or(Placement{.start = playhead(), .automatic = true}));
+    sounds.prepare(soundId);
+}
+
+void Controller::restoreSounds()
+{
+    for (const auto& a : session.project().assets)
+        if (const auto* s = a.missing ? SoundLibrary::fromPath(a.path) : nullptr) sounds.prepare(s->id);
+}
+
+void Controller::normalizeSelection()
+{
+    const auto& p = session.project();
+    QHash<QString, double> volumes;
+    bool waiting = false;
+    for (const auto& id : session.selection()) {
+        const auto* c = p.clip(id);
+        const auto* a = c && clipHasAudio(p, *c) ? p.asset(c->assetId) : nullptr;
+        if (!a || a->missing || p.tracks[p.trackIndexOfClip(id)].locked) continue;
+        const QByteArray peaks = media.peaks(*a);
+        waiting |= peaks.isEmpty();
+        const auto first = c->sourceIn * MediaProbe::kPeaksPerSecond / kSecond, last = (c->sourceIn + c->duration) * MediaProbe::kPeaksPerSecond / kSecond;
+        int peak = 0;
+        for (auto i = first; i <= last && i < peaks.size(); ++i) peak = std::max<int>(peak, uchar(peaks[i]));
+        if (peak > 0) volumes[id] = std::min(kMaxVolume, 0.9 * 255 / (peak + 0.5));
     }
+    if (volumes.isEmpty()) {
+        emit notify(Level::Info, waiting ? "The sound is still being analysed. Try again in a moment." : "There is no sound to normalize in this clip.");
+        return;
+    }
+    session.edit("Normalize volume", [&](Project& next) {
+        for (auto it = volumes.cbegin(); it != volumes.cend(); ++it) next.clip(it.key())->volume = it.value();
+        return true;
+    });
 }
 
 QString Controller::insertAsset(Project& p, const MediaAsset& a, const Placement& where) const

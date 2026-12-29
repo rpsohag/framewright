@@ -54,6 +54,8 @@ struct CopiedClip {
 [[nodiscard]] std::vector<CopiedClip> copyClips(const Project& p, const QSet<QString>& ids);
 QSet<QString> pasteClips(Project& p, const std::vector<CopiedClip>& clips, TimeUs at);
 
+/// Length of the fade at one end of a clip's sound. The two fades never overlap.
+bool setFade(Project& p, const QString& id, Edge edge, TimeUs length);
 /// Moves the clip's sound to its own clip on an audio track and mutes the original.
 bool detachAudio(Project& p, const QString& id);
 /// What a transition blends. Null means nothing (empty track); both the same means it plays inside one clip.

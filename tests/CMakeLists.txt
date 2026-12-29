@@ -4,7 +4,8 @@ function(fw_test name)
     cmake_parse_arguments(T "MEDIA" "" "LIBS" ${ARGN})
     add_executable(${name} ${name}.cpp)
     target_link_libraries(${name} PRIVATE ${T_LIBS} Qt6::Test)
-    add_test(NAME ${name} COMMAND ${name})
+    # A windowed program prints nothing that ctest can show, so the details go to a file.
+    add_test(NAME ${name} COMMAND ${name} -o ${CMAKE_BINARY_DIR}/testdata/${name}.txt,txt)
     # The DLLs are found in place, and tests never touch the real profile.
     set_tests_properties(${name} PROPERTIES
         TIMEOUT 120
@@ -21,6 +22,7 @@ add_test(NAME make_test_media COMMAND ${CMAKE_COMMAND} -DFFMPEG=${FFMPEG_ROOT}/b
 set_tests_properties(make_test_media PROPERTIES FIXTURES_SETUP media TIMEOUT 120)
 
 fw_test(test_core LIBS fw_core)
+fw_test(test_sounds LIBS fw_sounds fw_media)
 fw_test(test_media MEDIA LIBS fw_media)
 fw_test(test_engine MEDIA LIBS fw_engine)
 fw_test(test_export MEDIA LIBS fw_engine)

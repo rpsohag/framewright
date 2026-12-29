@@ -71,6 +71,8 @@ struct TextStyle {
 
 enum class ClipType { Media, Text };
 
+inline constexpr double kMaxVolume = 4; ///< +12 dB
+
 struct Clip {
     QString id;
     ClipType type = ClipType::Media;
@@ -90,10 +92,15 @@ struct Clip {
     double saturation = 0; ///< -1..1
 
     // Audio
-    double volume = 1; ///< linear gain, 0..2
+    double volume = 1; ///< linear gain, 0..kMaxVolume
     bool muted = false;
     TimeUs fadeIn = 0;
     TimeUs fadeOut = 0;
+    double balance = 0; ///< -1 left only .. 1 right only
+    double bass = 0;    ///< dB, -12..12, like the next two
+    double voice = 0;
+    double treble = 0;
+    bool duck = false; ///< gets quieter while clips without this flag can be heard
 
     QList<Transition> transitions; ///< sorted; never overlapping others on the track
     TextStyle text;

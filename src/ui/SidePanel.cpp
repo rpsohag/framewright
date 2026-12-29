@@ -2,6 +2,7 @@
 
 #include "render/ClipLayout.h"
 #include "render/TransitionPreviews.h"
+#include "ui/AudioPage.h"
 #include "ui/Controller.h"
 #include "ui/MediaBin.h"
 #include "ui/Theme.h"
@@ -171,13 +172,15 @@ SidePanel::SidePanel(Controller* c, QAction* importAction, QWidget* parent) : QF
     rail->setContentsMargins(6, 10, 0, 6);
     rail->setSpacing(4);
     m_pages = new QStackedWidget;
-    m_pages->addWidget(new MediaBin(c, importAction));
+    m_pages->addWidget(new MediaBin(c, importAction)); // in the order of Page
+    m_pages->addWidget(new AudioPage(c, importAction));
     m_pages->addWidget(createTextPage(c));
     m_pages->addWidget(createTransitionPage(c));
     auto* group = m_group = new QButtonGroup(this);
-    const std::pair<const char*, const char*> tabs[] = {{"media", "Media"}, {"text", "Text"}, {"transition", "Transitions"}};
+    const std::tuple<const char*, const char*, const char*> tabs[] = {{"media", "Media", "Imported files"}, {"audio", "Audio", "Music and sound effects"},
+                                                                      {"text", "Text", "Text overlays"}, {"transition", "Transitions", "Transitions between clips"}};
     int index = 0;
-    for (const auto& [icon, name] : tabs) {
+    for (const auto& [icon, name, tip] : tabs) {
         auto* b = new QToolButton;
         b->setObjectName("rail");
         b->setIcon(theme::icon(icon, theme::kTextDim));
@@ -187,7 +190,7 @@ SidePanel::SidePanel(Controller* c, QAction* importAction, QWidget* parent) : QF
         b->setCheckable(true);
         b->setFixedSize(64, 52);
         b->setFocusPolicy(Qt::TabFocus);
-        b->setToolTip(index == 0 ? "Imported files" : index == 1 ? "Text overlays" : "Transitions between clips");
+        b->setToolTip(tip);
         group->addButton(b, index++);
         rail->addWidget(b);
     }
@@ -199,11 +202,11 @@ SidePanel::SidePanel(Controller* c, QAction* importAction, QWidget* parent) : QF
     setMinimumWidth(230);
 }
 
-void SidePanel::showPage(int index)
+void SidePanel::showPage(int page)
 {
-    m_group->button(index)->setChecked(true);
-    m_pages->setCurrentIndex(index);
-    if (index == 2) loadTransitionPreviews();
+    m_group->button(page)->setChecked(true);
+    m_pages->setCurrentIndex(page);
+    if (page == Transitions) loadTransitionPreviews();
 }
 
 QWidget* SidePanel::createTextPage(Controller* c)

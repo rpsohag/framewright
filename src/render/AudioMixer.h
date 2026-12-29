@@ -2,6 +2,7 @@
 
 #include "core/Model.h"
 #include "media/AudioDecoder.h"
+#include "render/Equalizer.h"
 
 #include <QHash>
 #include <memory>
@@ -22,16 +23,26 @@ private:
     struct Source {
         QString path;
         std::unique_ptr<AudioDecoder> decoder;
+        Equalizer equalizer;
+        std::int64_t next = -1; ///< source sample the equalizer has reached
         quint64 lastUsed = 0;
     };
     struct Ramp {
         TimeUs start = 0, end = 0; ///< timeline time; empty for none
     };
-    AudioDecoder* decoderFor(const Project& p, const Clip& c);
+    /// Null if the clip makes no sound.
+    Source* sourceFor(const Project& p, const Clip& c);
+    void mixTracks(const Project& p, bool ducked, std::int64_t start, int frames, float* out);
+    /// Adds the clips that make room for others, turned down while `out` already has sound.
+    void mixDucked(const Project& p, std::int64_t start, int frames, float* out);
     void mixClip(const Project& p, const Clip& c, std::int64_t start, int frames, float* out, TimeUs from, TimeUs to, Ramp in, Ramp out_);
 
     std::unordered_map<QString, Source> m_sources;
     std::vector<float> m_scratch;
+    std::vector<float> m_ducked;
+    std::int64_t m_duckNext = -1;
+    double m_duckLevel = 0;
+    double m_duckGain = 1;
     quint64 m_block = 0;
 };
 

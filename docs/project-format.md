@@ -24,7 +24,9 @@ changed. All times are integer **microseconds**.
       "start": 0, "duration": 4000000, "sourceIn": 500000,
       "transform": { "x": 0, "y": 0, "scale": 1, "rotation": 0, "opacity": 1 },  // x, y: fraction of the canvas from its centre
       "adjust": { "brightness": 0, "contrast": 0, "saturation": 0 },             // -1 to 1
-      "audio": { "volume": 1, "muted": false, "fadeIn": 0, "fadeOut": 0 },        // volume 0 to 2
+      "audio": { "volume": 1, "muted": false, "fadeIn": 0, "fadeOut": 0,          // volume 0 to 4
+                 "balance": 0, "bass": 0, "voice": 0, "treble": 0,                // balance -1 to 1; the others -12 to 12 dB
+                 "duck": false },                                                 // lowered while other clips have sound
       "transitions": [{                                                             // optional
         "id": "…", "type": "dissolve",
         "offset": -250000, "duration": 500000                                       // from the clip's start; may be negative
@@ -56,6 +58,7 @@ Clips with `"type": "text"` have a `text` object instead of `assetId`, `sourceIn
 - A file with a higher `formatVersion` is refused with a message asking to update the program.
 - Unknown keys are ignored; missing keys get defaults; numbers are clamped to their valid range.
 - Clips on one track must not overlap. Overlapping or empty clips are dropped, and the drop is logged.
+- An asset in a `Framewright/sounds` folder is a built-in sound. If it is missing, it is made again on this computer.
 - An asset whose file is missing stays in the project and is marked offline until it is found or relinked.
 
 When changing the format incompatibly, raise `kFormatVersion` in `src/core/ProjectFile.h` and add a migration step in

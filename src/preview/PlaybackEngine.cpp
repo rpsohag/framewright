@@ -80,6 +80,38 @@ void PlaybackEngine::resize(QSize size)
     m_wake.notify_all();
 }
 
+void PlaybackEngine::attachSecond(HWND__* window, QSize size)
+{
+    detachSecond();
+    {
+        const std::lock_guard lock(m_mutex);
+        m_second = window;
+        m_secondSize = size;
+        m_presentDirty = true;
+    }
+    m_wake.notify_all();
+}
+
+void PlaybackEngine::resizeSecond(QSize size)
+{
+    {
+        const std::lock_guard lock(m_mutex);
+        if (m_secondSize == size) return;
+        m_secondSize = size;
+        m_presentDirty = true;
+    }
+    m_wake.notify_all();
+}
+
+void PlaybackEngine::detachSecond()
+{
+    std::unique_lock lock(m_mutex);
+    m_second = nullptr;
+    m_presentDirty = true;
+    m_wake.notify_all();
+    m_wake.wait(lock, [&] { return !m_secondInUse; });
+}
+
 void PlaybackEngine::setProject(std::shared_ptr<const Project> project)
 {
     {
@@ -184,9 +216,9 @@ void PlaybackEngine::poll()
     }
 }
 
-QRectF PlaybackEngine::pictureRect(QSizeF view, const Project& p)
+QRectF PlaybackEngine::pictureRect(QSizeF view, const Project& p, bool withMargin)
 {
-    const double margin = std::min({view.width(), view.height(), 24.0 * 40}) / 40.0;
+    const double margin = withMargin ? std::min({view.width(), view.height(), 24.0 * 40}) / 40.0 : 0;
     const QSizeF box(std::max(1.0, view.width() - 2 * margin), std::max(1.0, view.height() - 2 * margin));
     const QSizeF s = QSizeF(p.width, p.height).scaled(box, Qt::KeepAspectRatio);
     return {QPointF((view.width() - s.width()) / 2, (view.height() - s.height()) / 2), s};
@@ -221,25 +253,65 @@ bool PlaybackEngine::renderSession()
     ComPtr<IDXGIDevice1> dxgi;
     ComPtr<IDXGIAdapter> adapter;
     ComPtr<IDXGIFactory2> factory;
-    ComPtr<IDXGISwapChain1> swap;
     HRESULT hr = d3d.device.As(&dxgi);
     if (SUCCEEDED(hr)) hr = dxgi->GetAdapter(&adapter);
     if (SUCCEEDED(hr)) hr = adapter->GetParent(IID_PPV_ARGS(&factory));
-    QSize swapSize;
-    if (SUCCEEDED(hr)) {
-        const std::lock_guard lock(m_mutex);
-        swapSize = m_size.expandedTo({8, 8});
+
+    struct Screen {
+        HWND window = nullptr;
+        QSize size;
+        ComPtr<IDXGISwapChain1> swap;
+        ComPtr<ID3D11RenderTargetView> backBuffer;
+    };
+    const auto open = [&](Screen& s, HWND window, QSize size) {
+        s = {window, size, nullptr, nullptr};
         DXGI_SWAP_CHAIN_DESC1 sd{};
-        sd.Width = UINT(swapSize.width());
-        sd.Height = UINT(swapSize.height());
+        sd.Width = UINT(size.width());
+        sd.Height = UINT(size.height());
         sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         sd.SampleDesc.Count = 1;
         sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         sd.BufferCount = 2;
         sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         sd.Scaling = DXGI_SCALING_NONE;
-        hr = factory->CreateSwapChainForHwnd(d3d.device.Get(), m_window, &sd, nullptr, nullptr, &swap);
-        if (SUCCEEDED(hr)) factory->MakeWindowAssociation(m_window, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
+        const HRESULT result = factory->CreateSwapChainForHwnd(d3d.device.Get(), window, &sd, nullptr, nullptr, &s.swap);
+        if (SUCCEEDED(result)) factory->MakeWindowAssociation(window, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
+        return result;
+    };
+    /// Makes the back buffer match the window; false if the device is gone.
+    const auto fit = [&](Screen& s, QSize size) {
+        if (size == s.size && s.backBuffer) return true;
+        s.backBuffer.Reset();
+        d3d.context->ClearState();
+        if (size != s.size && FAILED(s.swap->ResizeBuffers(0, UINT(size.width()), UINT(size.height()), DXGI_FORMAT_UNKNOWN, 0))) return false;
+        s.size = size;
+        ComPtr<ID3D11Texture2D> tex;
+        return SUCCEEDED(s.swap->GetBuffer(0, IID_PPV_ARGS(&tex))) && SUCCEEDED(d3d.device->CreateRenderTargetView(tex.Get(), nullptr, &s.backBuffer));
+    };
+    Screen main, second;
+    const auto releaseSecond = [&] {
+        second = {};
+        d3d.context->ClearState();
+        d3d.context->Flush(); // the swap chain is only really gone after this
+        {
+            const std::lock_guard lock(m_mutex);
+            m_secondInUse = nullptr;
+        }
+        m_wake.notify_all();
+    };
+    // However this function ends, detachSecond() must not be left waiting.
+    const auto atEnd = [](const auto* f) { (*f)(); };
+    const std::unique_ptr<const decltype(releaseSecond), decltype(atEnd)> guard(&releaseSecond, atEnd);
+
+    if (SUCCEEDED(hr)) {
+        HWND window = nullptr;
+        QSize size;
+        {
+            const std::lock_guard lock(m_mutex);
+            window = m_window;
+            size = m_size.expandedTo({8, 8});
+        }
+        hr = open(main, window, size);
     }
     if (FAILED(hr)) {
         qCCritical(lcRender) << "Swap chain creation failed" << hresultString(hr);
@@ -249,12 +321,12 @@ bool PlaybackEngine::renderSession()
     dxgi->SetMaximumFrameLatency(1);
 
     RenderTarget canvas;
-    ComPtr<ID3D11RenderTargetView> backBuffer;
     std::int64_t shownFrame = -1;
     for (;;) {
         std::shared_ptr<const Project> project;
         QString highlight;
-        QSize size;
+        QSize size, secondSize;
+        HWND secondWindow = nullptr;
         TimeUs t = 0;
         bool playing = false, content = false, present = false;
         {
@@ -264,10 +336,21 @@ bool PlaybackEngine::renderSession()
             project = m_project;
             highlight = m_highlight;
             size = m_size.expandedTo({8, 8});
+            secondWindow = m_second;
+            secondSize = m_secondSize.expandedTo({8, 8});
+            if (secondWindow) m_secondInUse = secondWindow;
             playing = m_playing;
             t = playing ? clockNow() : m_seekPos;
             content = std::exchange(m_contentDirty, false);
             present = std::exchange(m_presentDirty, false);
+        }
+        if (second.window && second.window != secondWindow) releaseSecond();
+        if (secondWindow && second.window != secondWindow) {
+            if (const HRESULT result = open(second, secondWindow, secondSize); FAILED(result)) {
+                qCWarning(lcRender) << "Second swap chain failed" << hresultString(result);
+                second.swap.Reset(); // not tried again for this window
+                emit warning(QStringLiteral("The player window could not be connected to the graphics device (%1).").arg(hresultString(result)));
+            }
         }
         // Past the end, hold the last frame rather than flash black.
         const TimeUs end = project->duration();
@@ -290,29 +373,23 @@ bool PlaybackEngine::renderSession()
             for (const auto& e : compositor->takeErrors()) emit warning(e);
         }
 
-        if (size != swapSize || !backBuffer) {
-            backBuffer.Reset();
-            d3d.context->ClearState();
-            if (size != swapSize) {
-                hr = swap->ResizeBuffers(0, UINT(size.width()), UINT(size.height()), DXGI_FORMAT_UNKNOWN, 0);
-                if (FAILED(hr)) return true;
-                swapSize = size;
-            }
-            ComPtr<ID3D11Texture2D> tex;
-            hr = swap->GetBuffer(0, IID_PPV_ARGS(&tex));
-            if (SUCCEEDED(hr)) hr = d3d.device->CreateRenderTargetView(tex.Get(), nullptr, &backBuffer);
-            if (FAILED(hr)) return true;
-        }
+        if (!fit(main, size)) return true;
         const QRectF picture = pictureRect(size, *project);
-        compositor->blit(canvas, backBuffer.Get(), size.width(), size.height(), picture, kSurround);
+        compositor->blit(canvas, main.backBuffer.Get(), size.width(), size.height(), picture, kSurround);
         if (const auto* c = playing || highlight.isEmpty() ? nullptr : project->clip(highlight); c && t >= c->start && t < c->end()) {
             const QSizeF s = contentSize(*project, *c, picture.size());
             const QPolygonF quad = clipTransform(*c, picture.size()).map(QPolygonF(QList<QPointF>{
                 {-s.width() / 2, -s.height() / 2}, {s.width() / 2, -s.height() / 2}, {s.width() / 2, s.height() / 2}, {-s.width() / 2, s.height() / 2}}));
-            compositor->drawOutline(backBuffer.Get(), size.width(), size.height(), quad.translated(picture.topLeft()), kHighlightColor,
+            compositor->drawOutline(main.backBuffer.Get(), size.width(), size.height(), quad.translated(picture.topLeft()), kHighlightColor,
                                     std::max(1.5, size.height() / 400.0), true);
         }
-        hr = swap->Present(1, 0);
+        if (second.swap) {
+            if (!fit(second, secondSize)) return true;
+            compositor->blit(canvas, second.backBuffer.Get(), secondSize.width(), secondSize.height(), pictureRect(secondSize, *project, false), Qt::black);
+        }
+        // Only one of them waits for the screen, or the frame rate would be cut in half.
+        hr = main.swap->Present(second.swap ? 0 : 1, 0);
+        if (SUCCEEDED(hr) && second.swap) hr = second.swap->Present(1, 0);
         if (FAILED(hr)) {
             qCWarning(lcRender) << "Present failed" << hresultString(hr) << "reason" << hresultString(d3d.device->GetDeviceRemovedReason());
             return true;

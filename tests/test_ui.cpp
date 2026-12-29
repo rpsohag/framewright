@@ -3,20 +3,26 @@
 #include "ui/Inspector.h"
 #include "ui/MainWindow.h"
 #include "ui/MediaBin.h"
+#include "ui/PlayerWindow.h"
 #include "ui/PreviewPanel.h"
+#include "ui/SidePanel.h"
 #include "ui/Theme.h"
 #include "ui/TimelinePanel.h"
 #include "ui/TimelineView.h"
 #include "ui/Widgets.h"
 
+#include <QCheckBox>
 #include <QDropEvent>
+#include <QFileInfo>
 #include <QLineEdit>
 #include <QListView>
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScreen>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
@@ -45,9 +51,18 @@ class TestUi : public QObject {
     /// Shortcuts only act in the active window, and on a desktop in use another program can come to the front mid-test.
     void shortcut(Qt::Key key, Qt::KeyboardModifiers mods = {})
     {
-        m_window->activateWindow();
-        QVERIFY(QTest::qWaitForWindowActive(m_window.get()));
+        QVERIFY(activate(m_window.get()));
         QTest::keyClick(m_window.get(), key, mods);
+    }
+    /// Asks more than once, because somebody may be working in another program.
+    static bool activate(QWidget* w)
+    {
+        for (int i = 0; i < 20; ++i) {
+            w->raise();
+            w->activateWindow();
+            if (QTest::qWaitForWindowActive(w, 1000)) return true;
+        }
+        return false;
     }
     void importAll(const QStringList& files)
     {
@@ -215,6 +230,114 @@ private slots:
         QVERIFY(std::abs(got[0].offset + got[0].duration / 2 - project().clip(id)->duration / 2) < 60000); // where it was dropped
     }
 
+    void soundLibrary()
+    {
+        auto& c = m_window->controller();
+        m_window->findChild<SidePanel*>()->showPage(SidePanel::Audio);
+        const auto buttons = [&](const char* sound) { return m_window->findChild<QWidget*>(sound)->findChildren<QToolButton*>(); };
+        // The + button adds at the playhead; asking twice before the file is ready adds two.
+        const auto pop = buttons("sound-pop");
+        QCOMPARE(pop.size(), 2);
+        pop[1]->click();
+        pop[1]->click();
+        const auto clips = [&] {
+            int n = 0;
+            for (const auto& t : project().tracks) n += int(t.clips.size());
+            return n;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(clips(), 2, 10000);
+        QCOMPARE(project().assets.size(), 1);
+        QCOMPARE(project().assets[0].kind, MediaKind::Audio);
+
+        // Dropping one on the timeline.
+        QMimeData m;
+        m.setData(mime::kSound, "ding");
+        const int track = int(project().tracks.size()) - 1;
+        const QPointF to(m_view->xAt(3 * kSecond), m_view->trackRect(track).center().y());
+        QDragEnterEvent enter(to.toPoint(), Qt::CopyAction, &m, Qt::LeftButton, {});
+        QApplication::sendEvent(canvas(), &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(to, Qt::CopyAction, &m, Qt::LeftButton, {});
+        QApplication::sendEvent(canvas(), &drop);
+        QTRY_COMPARE_WITH_TIMEOUT(clips(), 3, 10000);
+        QVERIFY(std::abs(project().tracks[track].clips.last().start - 3 * kSecond) < 100000);
+
+        // Listening does not touch the project, and pressing again stops.
+        const Project before = project();
+        const auto ding = buttons("sound-ding");
+        ding[0]->click();
+        QVERIFY(ding[0]->accessibleName().startsWith("Stop"));
+        QTRY_VERIFY_WITH_TIMEOUT(c.soundPlayer.position() > 0.1 || !ding[0]->accessibleName().startsWith("Stop"), 5000); // the latter without an audio device
+        if (ding[0]->accessibleName().startsWith("Stop")) ding[0]->click();
+        QVERIFY(ding[0]->accessibleName().startsWith("Listen"));
+        QVERIFY(project() == before);
+    }
+
+    void libraryFilesAreMadeAgain()
+    {
+        auto& c = m_window->controller();
+        c.addSound("click");
+        QTRY_COMPARE_WITH_TIMEOUT(project().assets.size(), 1, 10000);
+        const QString file = m_dir.filePath("sound.fwproj");
+        // As if saved on another computer, with another user name.
+        Project p = project();
+        p.assets[0].path = "C:/Users/someone else/AppData/Local/" + QFileInfo(qEnvironmentVariable("FRAMEWRIGHT_DATA_DIR")).fileName() + "/sounds/Click.wav";
+        QVERIFY(ProjectFile::save(p, file, nullptr));
+        QVERIFY(QFile::remove(SoundLibrary::filePath(*SoundLibrary::find("click"))));
+        QVERIFY(m_window->openProject(file));
+        QVERIFY(!m_window->findChild<Banner*>()->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!project().assets[0].missing, 10000);
+        QVERIFY(QFileInfo::exists(project().assets[0].path));
+        c.session.markSaved(file);
+    }
+
+    void audioEditing()
+    {
+        auto& c = m_window->controller();
+        importAll({media("tone.wav")});
+        c.addAssetsToTimeline({assetId("tone.wav")});
+        const QString id = project().tracks[1].clips[0].id;
+        const auto clip = [&] { return *project().clip(id); };
+        c.session.select({id});
+        m_view->setPixelsPerSecond(100);
+
+        // The dots at the corners set the fades; back at the corner means none. Each drag is one undo step.
+        const QPoint in = m_view->fadeHandle(id, ops::Edge::Start).center().toPoint();
+        drag(in, QPoint(int(m_view->xAt(kSecond)), in.y()));
+        QVERIFY(std::abs(clip().fadeIn - kSecond) < 30000);
+        QCOMPARE(clip().start, 0);
+        const QPoint out = m_view->fadeHandle(id, ops::Edge::End).center().toPoint();
+        drag(out, QPoint(int(m_view->xAt(clip().end() - 2 * kSecond)), out.y()));
+        QVERIFY(std::abs(clip().fadeOut - 2 * kSecond) < 30000);
+        const QPoint moved = m_view->fadeHandle(id, ops::Edge::Start).center().toPoint();
+        drag(moved, QPoint(int(m_view->clipRect(id).left()) + 3, moved.y()));
+        QCOMPARE(clip().fadeIn, 0);
+        session().undo();
+        QVERIFY(std::abs(clip().fadeIn - kSecond) < 30000);
+        QTest::mouseClick(canvas(), Qt::LeftButton, {}, m_view->fadeHandle(id, ops::Edge::Start).center().toPoint());
+        QVERIFY(std::abs(clip().fadeIn - kSecond) < 30000); // a click alone changes nothing
+
+        // Normalize: the tone peaks at 1/8, so it gets louder up to the limit.
+        QTRY_VERIFY(!c.media.peaks(project().assets[0]).isEmpty());
+        QVERIFY(c.actions.normalize->isEnabled());
+        c.actions.normalize->trigger();
+        QCOMPARE(clip().volume, kMaxVolume);
+
+        auto* inspector = m_window->findChild<Inspector*>();
+        for (auto* row : inspector->findChildren<SliderRow*>())
+            if (auto* slider = row->findChild<QSlider*>(); slider->accessibleName() == "Bass") slider->setValue(slider->maximum());
+        QCOMPARE(clip().bass, 12.0);
+        for (auto* box : inspector->findChildren<QCheckBox*>())
+            if (box->text().startsWith("Lower under")) box->click();
+        QVERIFY(clip().duck);
+        for (auto* b : inspector->findChildren<QPushButton*>())
+            if (b->text() == "Reset" && b->toolTip().contains("sound")) b->click();
+        QCOMPARE(clip().volume, 1.0);
+        QCOMPARE(clip().bass, 0.0);
+        QCOMPARE(clip().fadeOut, 0);
+        QVERIFY(!clip().duck);
+    }
+
     void transitionsHaveTheirOwnRow()
     {
         auto& c = m_window->controller();
@@ -320,6 +443,65 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(c.playhead() > kSecond / 2, 4000);
         shortcut(Qt::Key_Space);
         QVERIFY(!c.engine.isPlaying());
+    }
+
+    void playerWindow()
+    {
+        importAll({media("pattern_1080p.mp4")});
+        auto& c = m_window->controller();
+        QVERIFY(!c.actions.playFullScreen->isEnabled()); // nothing to show yet
+        c.addAssetsToTimeline({project().assets[0].id});
+        QTest::qWait(300);
+        const auto player = [] {
+            for (auto* w : QApplication::topLevelWidgets())
+                if (auto* p = qobject_cast<PlayerWindow*>(w); p && p->isVisible()) return p;
+            return static_cast<PlayerWindow*>(nullptr);
+        };
+        const auto bar = [&] { return player()->findChild<QFrame*>("playerBar"); };
+
+        // F11 covers the screen and plays; the controls float over it and go away by themselves; Escape goes back, paused.
+        shortcut(Qt::Key_F11);
+        QVERIFY(player());
+        QVERIFY(activate(player()));
+        QVERIFY(player()->isFullScreen());
+        QTRY_COMPARE(player()->size(), player()->screen()->size());
+        QVERIFY(c.engine.isPlaying());
+        QVERIFY(bar()->isVisible() && bar()->isWindow());
+        QVERIFY(player()->geometry().contains(bar()->geometry()));
+        QTRY_VERIFY_WITH_TIMEOUT(c.playhead() > kSecond / 2, 4000);
+        QVERIFY(activate(player()));
+        QTest::keyClick(player(), Qt::Key_Space);
+        QVERIFY(!c.engine.isPlaying());
+        QVERIFY(activate(player()));
+        QTest::keyClick(player(), Qt::Key_Space);
+        QVERIFY(c.engine.isPlaying());
+        QTRY_VERIFY_WITH_TIMEOUT(!bar()->isVisible() || bar()->underMouse(), 20000); // once the mouse rests
+        QTest::keyClick(player(), Qt::Key_Escape);
+        QTRY_VERIFY(!player());
+        QVERIFY(!c.engine.isPlaying());
+        QVERIFY(c.playhead() > kSecond / 2);
+
+        // In a window of the video's shape; F11 there goes to full screen and Escape back to the window.
+        shortcut(Qt::Key_F11, Qt::ShiftModifier);
+        QVERIFY(player());
+        QVERIFY(activate(player()));
+        QVERIFY(!player()->isFullScreen() && !c.engine.isPlaying());
+        const QSize video = player()->size() - QSize(0, bar()->height());
+        QVERIFY(std::abs(double(video.width()) / video.height() - 16.0 / 9) < 0.03);
+        auto* seek = bar()->findChild<QSlider*>();
+        QTest::mouseClick(seek, Qt::LeftButton, {}, seek->rect().center());
+        QVERIFY(std::abs(c.playhead() - project().duration() / 2) < 100000);
+        QTest::keyClick(player(), Qt::Key_F11);
+        QVERIFY(player()->isFullScreen());
+        QTest::keyClick(player(), Qt::Key_Escape);
+        QVERIFY(player() && !player()->isFullScreen());
+        QTRY_COMPARE(player()->size() - QSize(0, bar()->height()), video);
+        QVERIFY(!bar()->isWindow() && bar()->isVisible());
+
+        // It goes away with the editor.
+        c.session.markSaved({});
+        m_window->close();
+        QTRY_VERIFY(!player());
     }
 
     void exportDialogCompletes()

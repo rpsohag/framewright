@@ -3,6 +3,7 @@
 #include "render/AudioMixer.h"
 #include "render/ClipLayout.h"
 #include "render/Compositor.h"
+#include "render/Equalizer.h"
 #include "timeline/EditOps.h"
 
 #include <QElapsedTimer>
@@ -10,6 +11,8 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QWindow>
+
+#include <windows.h>
 
 using namespace fw;
 
@@ -319,6 +322,160 @@ private slots:
         QVERIFY(std::abs(peak(kSecond) - 0.25 * 0.55) < 0.02);
         p.tracks[1].muted = true;
         QCOMPARE(peak(3 * kSecond), 0.0f);
+    }
+
+    void equalizerBands()
+    {
+        // Gain in dB that a steady tone gets.
+        const auto gain = [](const Equalizer::Settings& s, double hz) {
+            std::vector<float> x(48000 * 2);
+            for (std::size_t i = 0; i < 48000; ++i) x[i * 2] = x[i * 2 + 1] = float(0.1 * std::sin(6.283185307 * hz * double(i) / 48000));
+            Equalizer e;
+            e.set(s);
+            e.process(x.data(), 48000);
+            return 20 * std::log10(*std::max_element(x.begin() + 48000, x.end()) / 0.1);
+        };
+        for (const double db : {-12.0, 6.0, 12.0}) {
+            QVERIFY(std::abs(gain({.bass = db}, 30) - db) < 0.6);
+            QVERIFY(std::abs(gain({.bass = db}, 5000)) < 0.3);
+            QVERIFY(std::abs(gain({.voice = db}, 2000) - db) < 0.3);
+            QVERIFY(std::abs(gain({.voice = db}, 40)) < 0.3);
+            QVERIFY(std::abs(gain({.treble = db}, 18000) - db) < 0.6);
+            QVERIFY(std::abs(gain({.treble = db}, 300)) < 0.3);
+        }
+        QVERIFY(std::abs(gain({}, 1000)) < 0.01);
+    }
+
+    void mixerBalanceAndTone()
+    {
+        Project p = Project::create(); // the file is 48 kHz: resampling would restart half a sample off after a cut
+        const auto id = ops::addClipAt(p, ops::makeAssetClip(p, import(p, "pattern_1080p.mp4")), 0);
+        const auto mixAll = [](const Project& q, int block) {
+            AudioMixer m;
+            std::vector<float> out(48000 * 4 * 2);
+            for (int at = 0; at < 48000 * 4; at += block) m.mix(q, at, std::min(block, 48000 * 4 - at), out.data() + std::size_t(at) * 2);
+            return out;
+        };
+        const auto differ = [](const std::vector<float>& a, const std::vector<float>& b) {
+            float d = 0;
+            for (std::size_t i = 0; i < a.size(); ++i) d = std::max(d, std::abs(a[i] - b[i]));
+            return d;
+        };
+        const auto plain = mixAll(p, 1024);
+        p.clip(id)->balance = 1;
+        auto x = mixAll(p, 1024);
+        QCOMPARE(x[48000], 0.0f); // left is silent, right keeps its level
+        QVERIFY(std::abs(x[48011] - plain[48011]) < 1e-6);
+        p.clip(id)->balance = 0;
+        p.clip(id)->bass = 12;
+        p.clip(id)->treble = -6;
+        const auto toned = mixAll(p, 1024);
+        QVERIFY(differ(toned, plain) > 0.02);
+        QVERIFY(differ(toned, mixAll(p, 441)) < 1e-5); // does not depend on how the sound is cut into blocks
+        QVERIFY(ops::splitClips(p, {}, 2 * kSecond));
+        QVERIFY(differ(toned, mixAll(p, 1024)) < 5e-4); // and a cut cannot be heard
+    }
+
+    void duckingMakesRoomForOtherSound()
+    {
+        Project p = Project::create();
+        const auto music = ops::addClipAt(p, ops::makeAssetClip(p, import(p, "tone.wav")), 0);
+        const auto voiceId = ops::insertOnNewTrack(p, ops::makeAssetClip(p, import(p, "tone.mp3")), 0);
+        QVERIFY(ops::trimClip(p, voiceId, ops::Edge::Start, kSecond));
+        QVERIFY(ops::trimClip(p, voiceId, ops::Edge::End, 2 * kSecond));
+        p.clip(music)->balance = -1; // left channel: the music; right: the voice
+        p.clip(voiceId)->balance = 1;
+        const auto level = [&](TimeUs t) {
+            AudioMixer m;
+            std::vector<float> buf(480 * 2);
+            float top = 0;
+            for (TimeUs at = 0; at < t + 50000; at += 10000) {
+                m.mix(p, timeToSample(at), 480, buf.data());
+                if (at < t) continue;
+                for (std::size_t i = 0; i < 480; ++i) top = std::max(top, buf[i * 2]);
+            }
+            return top;
+        };
+        QVERIFY(std::abs(level(1700000) - 0.125) < 0.01);
+        p.clip(music)->duck = true;
+        QVERIFY(std::abs(level(800000) - 0.125) < 0.01);       // nothing else is playing yet
+        QVERIFY(std::abs(level(1700000) - 0.125 * 0.28) < 0.01); // turned down
+        QVERIFY(level(4500000) > 0.12);                        // and back
+        p.clip(voiceId)->muted = true;
+        QVERIFY(std::abs(level(1700000) - 0.125) < 0.01);
+    }
+
+    void secondWindowShowsTheWholePicture()
+    {
+        Project p = Project::create();
+        p.width = 1280, p.height = 720;
+        ops::addClipAt(p, ops::makeAssetClip(p, import(p, "red.mp4")), 0);
+        const auto window = [](QSize size) {
+            auto w = std::make_unique<QWindow>();
+            w->setSurfaceType(QSurface::RasterSurface);
+            w->setFlag(Qt::FramelessWindowHint);
+            w->resize(size);
+            w->show();
+            return w;
+        };
+        const auto handle = [](QWindow& w) { return reinterpret_cast<HWND__*>(w.winId()); };
+        const auto physical = [](QWindow& w) { return (QSizeF(w.size()) * w.devicePixelRatio()).toSize(); };
+        // What Windows has composed for a window, Direct3D included.
+        const auto shot = [&](QWindow& w) {
+            const QSize s = physical(w);
+            QImage img(s, QImage::Format_RGB32);
+            const HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+            const HBITMAP bmp = CreateCompatibleBitmap(screen, s.width(), s.height());
+            const auto old = SelectObject(dc, bmp);
+            PrintWindow(handle(w), dc, 2 /* PW_RENDERFULLCONTENT */);
+            SelectObject(dc, old);
+            BITMAPINFO info{};
+            info.bmiHeader = {sizeof(BITMAPINFOHEADER), s.width(), -s.height(), 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+            GetDIBits(dc, bmp, 0, UINT(s.height()), img.bits(), &info, DIB_RGB_COLORS);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+            ReleaseDC(nullptr, screen);
+            return img;
+        };
+        const auto red = [](QRgb c) { return qRed(c) > 180 && qGreen(c) < 80; };
+        const auto w1 = window({640, 360});
+        QVERIFY(QTest::qWaitForWindowExposed(w1.get()));
+        PlaybackEngine e;
+        QSignalSpy fatal(&e, &PlaybackEngine::fatalError), warning(&e, &PlaybackEngine::warning);
+        e.setMuted(true);
+        e.setProject(std::make_shared<Project>(p));
+        e.attach(handle(*w1), physical(*w1));
+        for (int round = 0; round < 3; ++round) { // open and close repeatedly
+            auto w2 = window({480, 480});
+            QVERIFY(QTest::qWaitForWindowExposed(w2.get()));
+            e.attachSecond(handle(*w2), physical(*w2));
+            QImage img;
+            QTRY_VERIFY_WITH_TIMEOUT((img = shot(*w2), red(img.pixel(img.rect().center()))), 5000);
+            // A 16:9 picture in a square: edge to edge, with black above and below.
+            const int w = img.width(), h = img.height();
+            QVERIFY(red(img.pixel(2, h / 2)) && red(img.pixel(w - 3, h / 2)));
+            const int top = (h - w * 9 / 16) / 2;
+            QCOMPARE(img.pixel(w / 2, top - 4) & 0xffffff, 0u);
+            QCOMPARE(img.pixel(w / 2, h - top + 3) & 0xffffff, 0u);
+            QVERIFY(red(img.pixel(w / 2, top + 4)));
+            if (round == 1) { // follows a change of size
+                w2->resize(640, 360);
+                e.resizeSecond(physical(*w2));
+                QTRY_VERIFY_WITH_TIMEOUT((img = shot(*w2), img.width() > w && red(img.pixel(img.width() / 2, 3)) && red(img.pixel(3, 3))), 5000);
+            }
+            e.play();
+            QTRY_VERIFY_WITH_TIMEOUT(e.position() > 200000, 3000);
+            if (round == 2) e.pause();
+            e.detachSecond();
+            w2.reset();
+            QVERIFY(red(shot(*w1).pixel(physical(*w1).width() / 2, physical(*w1).height() / 2)));
+            e.pause();
+            e.seek(0);
+        }
+        QCOMPARE(fatal.size(), 0);
+        QCOMPARE(warning.size(), 0);
+        e.shutdown();
+        e.detachSecond(); // must not wait for a thread that has ended
     }
 
     void playbackAdvancesAtRealTime()

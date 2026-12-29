@@ -63,6 +63,9 @@ const QHash<QByteArray, QByteArray>& glyphs()
         {"italic", R"(<path d="M10 5h7M7 19h7M14 5l-4 14"/>)"},
         {"reset", R"(<path d="M5 5v5h5M5.500 10A7.500 7.500 0 1 1 4.700 14"/>)"},
         {"canvas", R"(<rect x="3.500" y="7.500" width="17" height="9" rx="1.500"/><path stroke-dasharray="2 2.400" d="M8 4h8v16H8z"/>)"},
+        {"fullscreen", R"(<path d="M4.500 9V4.500H9M15 4.500h4.500V9M19.500 15v4.500H15M9 19.500H4.500V15"/>)"},
+        {"fullscreen-exit", R"(<path d="M9 4.500V9H4.500M19.500 9H15V4.500M15 19.500V15h4.500M4.500 15H9v4.500"/>)"},
+        {"pop-out", R"(<path d="M11 5.500H6A1.500 1.500 0 0 0 4.500 7v11A1.500 1.500 0 0 0 6 19.500h11a1.500 1.500 0 0 0 1.500-1.500v-5M14.500 4.500h5v5M19 5l-7.500 7.500"/>)"},
         {"film", R"(<rect x="3.500" y="6" width="17" height="12" rx="2"/><path d="m10.300 9.500 4 2.500-4 2.500z"/>)"},
         {"check", R"(<path d="m5 12.500 4.500 4.500L19 7.500"/>)"},
         {"chevron-down", R"(<path d="m7 10 5 5 5-5"/>)"},
@@ -118,6 +121,9 @@ QToolTip { background: #30333a; color: #e9eaed; border: 1px solid #444852; paddi
 #emptyTitle { font-size: 15px; font-weight: 600; }
 #headerBar { background: #121316; }
 
+#player { background: #000000; }
+#playerBar { background: #1a1b1f; }
+
 QSplitter::handle { background: transparent; }
 QSplitter::handle:hover { background: #ff7a47; border-radius: 2px; }
 
@@ -152,6 +158,11 @@ QToolButton:checked { background: #3b2a23; }
 QToolButton::menu-indicator { image: none; }
 QToolButton#rail { border-radius: 8px; padding: 6px 2px; color: #a3a7b2; font-size: 11px; }
 QToolButton#rail:checked { background: #2a2320; color: #ff9a72; }
+
+QToolButton#segment { background: #24262b; color: #a3a7b2; padding: 6px 4px; }
+QToolButton#segment:hover { background: #30333a; }
+QToolButton#segment:checked { background: #3b2a23; color: #ff9a72; }
+QToolButton#segment:focus { border-color: #ff7a47; }
 
 QLineEdit, QPlainTextEdit, QAbstractSpinBox, QComboBox {
     background: #121316; border: 1px solid #33363e; border-radius: 5px; padding: 4px 7px; selection-background-color: #a9502f; min-height: 18px; }

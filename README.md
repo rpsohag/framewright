@@ -1,6 +1,7 @@
 # Framewright
 
-A video editor for Windows with a media bin, live preview, multitrack timeline and MP4 export.
+A video editor for Windows with a media bin, live preview, multitrack timeline, built-in music and sound effects, and
+MP4 export.
 Written in C++20 with Qt 6 Widgets, FFmpeg and Direct3D 11. Everything stays on your computer.
 
 ## Build and run
@@ -50,7 +51,15 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    the playhead; hold Alt to place it freely. Over a cut it blends the two clips, inside a clip it plays as an effect, and
    at the end of the last clip it leads out to black. Fades and wipes need two different pictures, so inside a clip use
    kinds such as Glitch, Flash, Blur or Spin.
-5. Press **Export** (Ctrl+E).
+5. Open **Audio** on the left for music and sound effects. Click one to listen, press + to add it at the playhead, or drag it
+   to the timeline. **Import your own audio** takes MP3, WAV, M4A, FLAC and other files.
+6. Select a clip with sound to edit it on the right: volume, fades, balance and equalizer. **Normalize** sets the volume for
+   you, and **Lower under other sound** keeps background music out of the way of speech. On the timeline, drag the white
+   dots at the ends of a clip to fade its sound in and out.
+7. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
+   Shift+F11 opens it in a separate window, for example on a second monitor, while you keep editing. Double-click the video
+   or press F11 there to switch between window and full screen. The picture always keeps its shape.
+8. Press **Export** (Ctrl+E).
 
 | Key | Action | Key | Action |
 |---|---|---|---|
@@ -59,6 +68,7 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
 | Shift+Left, Shift+Right | One second back or forward | Delete | Delete |
 | Home, End | Go to start or end | Shift+Delete | Delete and close the gap |
 | T | Add text | N | Snapping on or off (hold Alt to ignore it) |
+| F11 | Play full screen | Shift+F11 | Open the video in its own window |
 | Ctrl+wheel | Zoom the timeline | Shift+wheel | Scroll the timeline |
 
 F1 shows the list in the program. Projects are backed up automatically while you work. After a crash, Framewright offers
@@ -66,7 +76,7 @@ to restore them on the next start.
 
 ## Limits
 
-- **Not available:** clip speed changes, keyframe animation, audio effects, subtitle import, nested sequences, and
+- **Not available:** clip speed changes, keyframe animation, echo and noise removal, subtitle import, nested sequences, and
   recording. The program does not show buttons for them.
 - Export is H.264 video with AAC audio in MP4, 8-bit standard dynamic range. HDR footage is converted with a simple tone
   curve that has not been checked against reference footage.
@@ -81,6 +91,7 @@ to restore them on the next start.
 |---|---|
 | Projects | Where you save them, as `.fwproj` ([format](docs/project-format.md)) |
 | Logs, backups, thumbnail and metadata database | `%LOCALAPPDATA%\Framewright` (Help > Open log folder) |
+| Built-in sounds, made the first time you play or use one | `%LOCALAPPDATA%\Framewright\sounds` (about 100 MB if you use them all; can be deleted, and is made again when needed) |
 | Window layout and preferences | `HKEY_CURRENT_USER\Software\Framewright` |
 
 Your media files are never changed.
@@ -91,6 +102,7 @@ Your media files are never changed.
 |---|---|---|
 | `src/core` | Project model, file format, undo history, autosave, SQLite library, logging | Qt Core, SQL |
 | `src/timeline` | Edit operations as plain functions on the model: move, trim, split, snap | core |
+| `src/sounds` | The built-in music and sound effects, and the small synthesizer that makes them | core |
 | `src/media` | The only code that calls FFmpeg for reading: probing, decoding, thumbnails, waveforms, plus the background import service | FFmpeg |
 | `src/render` | Direct3D 11 compositor, text, transitions, audio mixer. Shared by preview and export, so they match | media |
 | `src/preview` | Playback clock and thread, WASAPI sound | render |

@@ -3,6 +3,7 @@
 #include "media/MediaProbe.h"
 #include "ui/Theme.h"
 
+#include <QApplication>
 #include <QDragEnterEvent>
 #include <QFileInfo>
 #include <QHelpEvent>
@@ -26,6 +27,8 @@ constexpr double kEdge = 7;
 constexpr double kLabel = 17;
 constexpr double kTransitionRow = 24;
 constexpr double kTransitionGap = 2;
+constexpr double kFadeInset = 13; ///< how close a fade handle gets to the edge, which is for trimming
+constexpr double kFadeRadius = 5;
 
 double trackHeight(TrackKind k) { return k == TrackKind::Video ? kVideoHeight : kAudioHeight; }
 
@@ -44,7 +47,10 @@ TimelineView::TimelineView(Controller* c, QWidget* parent) : QAbstractScrollArea
         updateScrollBars();
         viewport()->update();
     });
-    connect(&c->session, &EditorSession::selectionChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(&c->session, &EditorSession::selectionChanged, this, [this] {
+        revealSelectedTrack();
+        viewport()->update();
+    });
     connect(&c->media, &MediaService::visualsChanged, viewport(), qOverload<>(&QWidget::update));
     connect(&c->engine, &PlaybackEngine::positionChanged, this, [this](TimeUs t) {
         m_playhead = t;
@@ -124,6 +130,19 @@ QRectF TimelineView::clipRect(const QString& id) const
     return {x0, t.top(), std::max(2.0, x1 - x0 - 1), t.height()};
 }
 
+QRectF TimelineView::fadeHandle(const QString& id, ops::Edge edge) const
+{
+    const auto* c = project().clip(id);
+    const auto* a = c && clipHasAudio(project(), *c) ? project().asset(c->assetId) : nullptr;
+    const QRectF r = clipRect(id);
+    if (!a || a->missing || r.width() < 60) return {};
+    const auto& track = project().tracks[project().trackIndexOfClip(id)];
+    if (track.locked) return {};
+    const double x = edge == ops::Edge::Start ? xAt(c->start + c->fadeIn) : xAt(c->end() - c->fadeOut);
+    const QPointF centre(std::clamp(x, r.left() + kFadeInset, r.right() - kFadeInset), track.kind == TrackKind::Audio ? r.top() + kLabel + 6 : r.bottom() - 13);
+    return {centre - QPointF(kFadeRadius, kFadeRadius), centre + QPointF(kFadeRadius, kFadeRadius)};
+}
+
 QRectF TimelineView::headerButton(int track, int button) const
 {
     const QRectF t = trackRect(track);
@@ -169,6 +188,12 @@ TimelineView::Hit TimelineView::hitTest(QPointF pos) const
     const double edge = std::min(kEdge, r.width() / 4);
     if (pos.x() <= r.left() + edge) h.part = Part::StartEdge;
     else if (pos.x() >= r.right() - edge) h.part = Part::EndEdge;
+    else {
+        const QRectF in = fadeHandle(h.clip, ops::Edge::Start), out = fadeHandle(h.clip, ops::Edge::End);
+        const bool onIn = in.adjusted(-1, -1, 1, 1).contains(pos), onOut = out.adjusted(-1, -1, 1, 1).contains(pos);
+        if (onIn && (!onOut || pos.x() < (in.center().x() + out.center().x()) / 2)) h.part = Part::FadeIn;
+        else if (onOut) h.part = Part::FadeOut;
+    }
     return h;
 }
 
@@ -219,6 +244,16 @@ void TimelineView::ensurePlayheadVisible(TimeUs t)
     const double x = xAt(t);
     if (m_drag != Drag::None || (x >= kHeader && x <= viewport()->width() - 20)) return;
     horizontalScrollBar()->setValue(int(horizontalScrollBar()->value() + x - kHeader - 40));
+}
+
+void TimelineView::revealSelectedTrack()
+{
+    // Not while the mouse is at work: what is under it must stay there.
+    const auto* c = m_c->selectedClip();
+    if (!c || m_drag != Drag::None || QApplication::mouseButtons() != Qt::NoButton) return;
+    const QRectF r = trackRect(project().trackIndexOfClip(c->id));
+    if (r.bottom() > viewport()->height()) verticalScrollBar()->setValue(verticalScrollBar()->value() + int(std::ceil(r.bottom() - viewport()->height())) + 6);
+    else if (r.top() < kRuler) verticalScrollBar()->setValue(verticalScrollBar()->value() - int(std::ceil(kRuler - r.top())) - 6);
 }
 
 // ---- painting ----
@@ -381,6 +416,13 @@ void TimelineView::paintClip(QPainter& p, const Clip& c, const QRectF& r, bool l
         p.setPen(QPen(QColor(255, 255, 255, 110), 1));
         p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
     }
+    if (selected || c.id == m_hover)
+        for (const auto edge : {ops::Edge::Start, ops::Edge::End})
+            if (const QRectF dot = fadeHandle(c.id, edge); !dot.isEmpty()) {
+                p.setPen(QPen(QColor(0, 0, 0, 170), 1.5));
+                p.setBrush(Qt::white);
+                p.drawEllipse(dot.adjusted(1, 1, -1, -1));
+            }
 }
 
 void TimelineView::paintTransition(QPainter& p, const Transition& tr, bool dimmed) const
@@ -511,7 +553,7 @@ void TimelineView::updateCursor(const Hit& h)
 {
     const bool locked = h.track >= 0 && project().tracks[h.track].locked;
     Qt::CursorShape s = Qt::ArrowCursor;
-    if (!locked && (h.part == Part::StartEdge || h.part == Part::EndEdge || h.part == Part::TransitionStart || h.part == Part::TransitionEnd)) s = Qt::SizeHorCursor;
+    if (!locked && (h.part == Part::StartEdge || h.part == Part::EndEdge || h.part == Part::FadeIn || h.part == Part::FadeOut || h.part == Part::TransitionStart || h.part == Part::TransitionEnd)) s = Qt::SizeHorCursor;
     else if (h.part == Part::Header && h.button >= 0) s = Qt::PointingHandCursor;
     viewport()->setCursor(s);
 }
@@ -545,7 +587,9 @@ void TimelineView::mousePressEvent(QMouseEvent* e)
         return;
     case Part::Body:
     case Part::StartEdge:
-    case Part::EndEdge: {
+    case Part::EndEdge:
+    case Part::FadeIn:
+    case Part::FadeOut: {
         auto sel = s.selection();
         if (toggle) {
             if (!sel.remove(m_pressHit.clip)) sel.insert(m_pressHit.clip);
@@ -559,6 +603,8 @@ void TimelineView::mousePressEvent(QMouseEvent* e)
         m_base = project();
         m_drag = m_pressHit.part == Part::StartEdge ? Drag::TrimStart
             : m_pressHit.part == Part::EndEdge      ? Drag::TrimEnd
+            : m_pressHit.part == Part::FadeIn       ? Drag::FadeIn
+            : m_pressHit.part == Part::FadeOut      ? Drag::FadeOut
                                                     : Drag::Press;
         break;
     }
@@ -652,6 +698,20 @@ void TimelineView::dragTo(QPointF pos, Qt::KeyboardModifiers mods)
         QToolTip::showText(viewport()->mapToGlobal(pos.toPoint() + QPoint(12, 16)), formatTimecode(now->duration, project().fps), viewport());
         break;
     }
+    case Drag::FadeIn:
+    case Drag::FadeOut: {
+        const bool in = m_drag == Drag::FadeIn;
+        const auto* c = m_base.clip(m_pressHit.clip);
+        if (!c || (!s.isPreviewing() && std::abs(pos.x() - m_press.x()) < 3)) return;
+        // Measured from the clip's edge. The last few pixels, where the handle rests when there is no fade, mean none.
+        const double pixels = in ? pos.x() - xAt(c->start) : xAt(c->end()) - pos.x();
+        Project next = m_base;
+        ops::setFade(next, c->id, in ? ops::Edge::Start : ops::Edge::End, pixels <= kFadeInset ? 0 : TimeUs(pixels / m_pps * kSecond));
+        s.previewEdit(std::move(next));
+        const auto* now = project().clip(m_pressHit.clip);
+        QToolTip::showText(viewport()->mapToGlobal(pos.toPoint() + QPoint(12, 16)), QStringLiteral("%1 %2 s").arg(in ? "Fade in" : "Fade out").arg(double(in ? now->fadeIn : now->fadeOut) / kSecond, 0, 'f', 2), viewport());
+        break;
+    }
     case Drag::TransitionPress:
         if ((pos - m_press).manhattanLength() < 5) return;
         m_drag = Drag::TransitionMove;
@@ -732,6 +792,7 @@ void TimelineView::mouseReleaseEvent(QMouseEvent* e)
     auto& s = m_c->session;
     if (d == Drag::Move) s.commitPreview("Move");
     else if (d == Drag::TrimStart || d == Drag::TrimEnd) s.commitPreview("Trim");
+    else if (d == Drag::FadeIn || d == Drag::FadeOut) s.commitPreview(d == Drag::FadeIn ? "Fade in" : "Fade out");
     else if (d == Drag::TransitionMove) s.commitPreview("Move transition");
     else if (d == Drag::TransitionTrimStart || d == Drag::TransitionTrimEnd) s.commitPreview("Transition length");
     else if (d == Drag::Press && m_collapseSelection) s.select({m_pressHit.clip});
@@ -806,6 +867,8 @@ bool TimelineView::viewportEvent(QEvent* e)
             tip = "Click or drag to move the playhead";
         } else if (h.part == Part::TransitionStart || h.part == Part::TransitionEnd) {
             tip = "Drag to change the transition length";
+        } else if (h.part == Part::FadeIn || h.part == Part::FadeOut) {
+            tip = h.part == Part::FadeIn ? "Drag to fade the sound in" : "Drag to fade the sound out";
         } else if (const auto* tr = project().transition(h.transition)) {
             tip = QStringLiteral("<b>%1</b> (%2 s)<br>Drag it to any time over the clips, or press Delete to remove it").arg(transitionName(tr->type)).arg(double(tr->duration) / kSecond, 0, 'f', 2);
         } else if (const auto* c = project().clip(h.clip)) {
@@ -855,6 +918,7 @@ void TimelineView::contextMenuEvent(QContextMenuEvent* e)
             menu.addAction(theme::icon("mute"), c->muted ? "Unmute clip" : "Mute clip", this, [this, id = c->id] {
                 m_c->session.edit("Mute clip", [&](Project& p) { p.clip(id)->muted = !p.clip(id)->muted; return true; });
             });
+            menu.addAction(A.normalize);
         }
         menu.addSeparator();
         menu.addAction(A.remove);
@@ -919,6 +983,11 @@ std::optional<TimelineView::DropGhost> TimelineView::ghostFor(const QMimeData* m
         if (!a) return std::nullopt;
         g.kind = ops::trackKindFor(*a);
         g.duration = ops::makeAssetClip(project(), *a).duration;
+    } else if (m->hasFormat(mime::kSound)) {
+        const auto* s = SoundLibrary::find(QString::fromUtf8(m->data(mime::kSound)));
+        if (!s) return std::nullopt;
+        g.kind = TrackKind::Audio;
+        g.duration = s->duration;
     } else if (m->hasFormat(mime::kText)) {
         g.duration = 3 * kSecond;
     } else if (m->hasUrls()) {
@@ -979,6 +1048,8 @@ void TimelineView::dropEvent(QDropEvent* e)
     const Controller::Placement where{.trackId = g->track >= 0 ? project().tracks[g->track].id : QString(), .start = g->start};
     if (m->hasFormat(mime::kText)) {
         m_c->addTextClip(m->data(mime::kText).toInt(), where);
+    } else if (m->hasFormat(mime::kSound)) {
+        m_c->addSound(QString::fromUtf8(m->data(mime::kSound)), where);
     } else if (m->hasFormat(mime::kAsset)) {
         // Several files dropped together line up one after another.
         auto next = where;

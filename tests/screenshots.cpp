@@ -3,6 +3,7 @@
 #include "render/TransitionPreviews.h"
 #include "ui/ExportDialog.h"
 #include "ui/MainWindow.h"
+#include "ui/PlayerWindow.h"
 #include "ui/SidePanel.h"
 #include "ui/Theme.h"
 #include "ui/TimelinePanel.h"
@@ -14,6 +15,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTest>
+#include <QToolButton>
 #include <windows.h>
 
 using namespace fw;
@@ -77,16 +79,47 @@ int main(int argc, char** argv)
     c.placeTransition(TransitionType::Dissolve, 0, 13 * kSecond);
     c.placeTransition(TransitionType::Spin, 0, 10700000);
     const TimeUs cut = c.session.project().clip(clipOf(1))->start;
-    w.findChild<SidePanel*>()->showPage(2);
+    w.findChild<SidePanel*>()->showPage(SidePanel::Transitions);
     c.engine.seek(cut + 300000);
     QTest::qWait(1200); // filmstrips and waveforms
     shoot(w, out + "2-clip.png");
+    w.findChild<SidePanel*>()->showPage(SidePanel::Audio);
+    c.addSound("sunny-day", Controller::Placement{.start = 0});
+    c.addSound("whoosh", Controller::Placement{.start = cut - 400000});
+    QTest::qWait(6000); // the music is made on first use
+    for (const auto& t : c.session.project().tracks)
+        for (const auto& k : t.clips)
+            if (c.session.project().clipLabel(k).startsWith("Sunny")) {
+                c.session.select({k.id});
+                c.session.edit("Fades", [id = k.id](Project& p) { return ops::setFade(p, id, ops::Edge::Start, 2 * kSecond) && ops::setFade(p, id, ops::Edge::End, 6 * kSecond); });
+                break;
+            }
+    w.timeline()->view()->zoomToFit();
+    if (auto* listen = w.findChild<QWidget*>("sound-late-night")) listen->findChild<QToolButton*>()->click();
+    QTest::qWait(4000);
+    shoot(w, out + "2b-audio.png");
+    if (auto* page = w.findChild<QWidget*>("sound-late-night")) page->findChild<QToolButton*>()->click();
+    w.findChild<SidePanel*>()->showPage(SidePanel::Text);
     c.engine.seek(kSecond);
     c.addTextClip(0);
     shoot(w, out + "3-text.png");
     c.session.select({});
     w.resize(1000, 640);
     shoot(w, out + "4-small.png");
+    c.engine.seek(3 * kSecond);
+    c.actions.playerWindow->trigger();
+    for (auto* top : QApplication::topLevelWidgets())
+        if (auto* player = qobject_cast<PlayerWindow*>(top)) {
+            shoot(*player, out + "7-player.png");
+            player->setFullScreen(true);
+            QTest::qWait(500);
+            shoot(*player, out + "8-fullscreen.png");
+            // The controls are a window of their own, so they get their own picture.
+            if (auto* bar = player->findChild<QFrame*>("playerBar")) bar->grab().save(out + "9-player-bar.png");
+            player->close();
+            break;
+        }
+    QTest::qWait(200);
     ExportDialog d(c.session.snapshot(), "C:/Videos/Holiday.mp4", &w);
     d.show();
     shoot(d, out + "5-export.png");

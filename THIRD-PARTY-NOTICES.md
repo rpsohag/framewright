@@ -9,6 +9,9 @@ Framewright uses these libraries as separate, replaceable DLLs. They keep their 
 | SQLite (inside Qt's SQLite driver) | as bundled with Qt 6.8.3 | Public domain | https://sqlite.org |
 | Microsoft Visual C++ runtime | from Visual Studio | Microsoft redistributable terms | included only in packages |
 
+The built-in music and sound effects are not third-party material: `src/sounds` synthesizes them, without recordings or
+samples.
+
 The FFmpeg build contains further libraries, for example OpenH264 (BSD-2-Clause, copyright Cisco Systems), dav1d
 (BSD-2-Clause), libvpx (BSD-3-Clause), Opus (BSD-3-Clause) and LAME (LGPL). It was configured without
 `--enable-gpl` and `--enable-nonfree`, so x264 and x265 are not included. Run `ffmpeg -version` from

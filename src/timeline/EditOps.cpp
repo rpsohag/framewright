@@ -452,6 +452,16 @@ QSet<QString> pasteClips(Project& p, const std::vector<CopiedClip>& clips, TimeU
     return out;
 }
 
+bool setFade(Project& p, const QString& id, Edge edge, TimeUs length)
+{
+    auto* c = p.clip(id);
+    if (!c || p.tracks[p.trackIndexOfClip(id)].locked) return false;
+    TimeUs& fade = edge == Edge::Start ? c->fadeIn : c->fadeOut;
+    const TimeUs other = edge == Edge::Start ? c->fadeOut : c->fadeIn;
+    fade = std::clamp<TimeUs>(length, 0, std::max<TimeUs>(0, c->duration - other));
+    return true;
+}
+
 bool detachAudio(Project& p, const QString& id)
 {
     auto* c = p.clip(id);

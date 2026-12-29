@@ -28,6 +28,12 @@ public:
     void resize(QSize size);
     void shutdown();
 
+    /// A second window that shows the same picture, without margin or outlines. detachSecond() returns once nothing draws
+    /// into it any more, so that it can be destroyed.
+    void attachSecond(HWND__* window, QSize size);
+    void resizeSecond(QSize size);
+    void detachSecond();
+
     void setProject(std::shared_ptr<const Project> project);
     /// Clip to outline on the canvas; empty for none.
     void setHighlight(const QString& clipId);
@@ -41,9 +47,10 @@ public:
 
     void setVolume(double volume) { m_volume = float(volume); }
     void setMuted(bool muted) { m_muted = muted; }
+    [[nodiscard]] float outputGain() const { return m_muted ? 0.0f : m_volume.load(); } ///< 0 while muted
 
-    /// Where the picture sits inside a view of the given size.
-    [[nodiscard]] static QRectF pictureRect(QSizeF view, const Project& p);
+    /// Where the picture sits inside a view of the given size: with a margin around it, or as large as fits.
+    [[nodiscard]] static QRectF pictureRect(QSizeF view, const Project& p, bool margin = true);
 
 signals:
     void positionChanged(fw::TimeUs t);
@@ -64,6 +71,9 @@ private:
     // Guarded by m_mutex
     HWND__* m_window = nullptr;
     QSize m_size;
+    HWND__* m_second = nullptr;
+    QSize m_secondSize;
+    HWND__* m_secondInUse = nullptr; ///< the render thread may still touch it
     std::shared_ptr<const Project> m_project;
     QString m_highlight;
     TimeUs m_seekPos = 0;

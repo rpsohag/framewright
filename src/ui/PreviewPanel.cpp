@@ -181,6 +181,8 @@ PreviewPanel::PreviewPanel(Controller* c, QAction* importAction, QWidget* parent
         });
     canvas->setMenu(menu);
     header->addWidget(canvas);
+    header->addWidget(actionButton(c->actions.playerWindow));
+    header->addWidget(actionButton(c->actions.playFullScreen));
     l->addLayout(header);
 
     auto* view = new QWidget;

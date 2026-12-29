@@ -69,8 +69,8 @@ private:
     SliderRow *m_scale, *m_x, *m_y, *m_rotation, *m_opacity;
     QPushButton *m_fit, *m_fill;
     SliderRow *m_brightness, *m_contrast, *m_saturation;
-    SliderRow *m_volume, *m_fadeIn, *m_fadeOut;
-    QCheckBox* m_mute;
+    SliderRow *m_volume, *m_fadeIn, *m_fadeOut, *m_balance, *m_bass, *m_voice, *m_treble;
+    QCheckBox *m_mute, *m_duck;
     CalmComboBox* m_transition;
     SliderRow* m_transitionDuration;
     QLabel* m_transitionHint;

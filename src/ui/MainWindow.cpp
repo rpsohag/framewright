@@ -6,6 +6,7 @@
 #include "media/MediaProbe.h"
 #include "ui/ExportDialog.h"
 #include "ui/Inspector.h"
+#include "ui/PlayerWindow.h"
 #include "ui/PreviewPanel.h"
 #include "ui/SidePanel.h"
 #include "ui/Theme.h"
@@ -75,6 +76,7 @@ MainWindow::~MainWindow()
     disconnect(&m_c.session, nullptr, nullptr, nullptr);
     disconnect(&m_c.engine, nullptr, nullptr, nullptr);
     disconnect(&m_c.media, nullptr, nullptr, nullptr);
+    delete m_player;
     // Widgets hold a pointer to m_c, and can still react to things like focus changes while being torn down, so all of
     // them have to go before m_c does. (QMainWindow's own destructor would delete them after our members.)
     m_name->disconnect(this);
@@ -128,11 +130,15 @@ void MainWindow::createMenus()
     auto* clip = bar->addMenu("&Clip");
     clip->addActions({A.split, A.trimLeft, A.trimRight});
     clip->addSeparator();
-    clip->addActions({A.detachAudio, A.addText});
+    clip->addActions({A.detachAudio, A.normalize, A.addText});
     clip->addSeparator();
     clip->addActions({A.addVideoTrack, A.addAudioTrack});
     auto* view = bar->addMenu("&View");
     view->addActions({A.playPause, A.previousFrame, A.nextFrame, A.back, A.forward, A.toStart, A.toEnd});
+    view->addSeparator();
+    view->addActions({A.playFullScreen, A.playerWindow});
+    connect(A.playFullScreen, &QAction::triggered, this, [this] { openPlayer(true); });
+    connect(A.playerWindow, &QAction::triggered, this, [this] { openPlayer(false); });
     view->addSeparator();
     view->addActions({A.zoomIn, A.zoomOut, A.zoomFit, A.snap});
     view->addSeparator();
@@ -193,8 +199,8 @@ void MainWindow::createMenus()
 
     // Shortcuts keep working whatever menu or panel is showing.
     addActions({m_new, m_open, m_save, m_saveAs, m_import, m_export});
-    addActions({A.undo, A.redo, A.cut, A.copy, A.paste, A.duplicate, A.selectAll, A.deselect, A.split, A.trimLeft, A.trimRight, A.remove, A.rippleDelete, A.detachAudio, A.snap, A.addText,
-                A.addVideoTrack, A.addAudioTrack, A.playPause, A.previousFrame, A.nextFrame, A.back, A.forward, A.toStart, A.toEnd, A.zoomIn, A.zoomOut, A.zoomFit});
+    addActions({A.undo, A.redo, A.cut, A.copy, A.paste, A.duplicate, A.selectAll, A.deselect, A.split, A.trimLeft, A.trimRight, A.remove, A.rippleDelete, A.detachAudio, A.normalize, A.snap, A.addText,
+                A.addVideoTrack, A.addAudioTrack, A.playPause, A.previousFrame, A.nextFrame, A.back, A.forward, A.toStart, A.toEnd, A.zoomIn, A.zoomOut, A.zoomFit, A.playFullScreen, A.playerWindow});
 }
 
 void MainWindow::createLayout()
@@ -293,7 +299,7 @@ bool MainWindow::openProject(const QString& path)
     }
     m_c.engine.pause();
     const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
-    const auto missing = std::count_if(p->assets.cbegin(), p->assets.cend(), [](const MediaAsset& a) { return a.missing; });
+    const auto missing = std::count_if(p->assets.cbegin(), p->assets.cend(), [](const MediaAsset& a) { return a.missing && !SoundLibrary::fromPath(a.path); }); // those are made again
     m_c.session.reset(std::move(*p), clean);
     m_c.engine.seek(0);
     m_banner->hide();
@@ -375,6 +381,7 @@ void MainWindow::closeEvent(QCloseEvent* e)
     s.setValue("window/geometry", saveGeometry());
     s.setValue("window/columns", m_columns->saveState());
     s.setValue("window/rows", m_rows->saveState());
+    if (m_player) m_player->close();
     e->accept();
 }
 
@@ -425,6 +432,12 @@ void MainWindow::exportDialog()
     ExportDialog(m_c.session.snapshot(), lastFolder("export/folder", QStandardPaths::MoviesLocation) + '/' + name + ".mp4", this).exec();
 }
 
+void MainWindow::openPlayer(bool fullScreen)
+{
+    if (!m_player) m_player = new PlayerWindow(&m_c);
+    m_player->open(screen(), fullScreen);
+}
+
 // ---- help ----
 
 void MainWindow::showShortcuts()
@@ -434,7 +447,7 @@ void MainWindow::showShortcuts()
         rows += QStringLiteral("<tr><td style='padding:3px 24px 3px 0'>%1</td><td style='padding:3px 0;color:#ff9a72'>%2</td></tr>").arg(name, keys.toHtmlEscaped());
     };
     const auto& A = m_c.actions;
-    for (const auto* a : {A.playPause, A.previousFrame, A.nextFrame, A.back, A.forward, A.split, A.trimLeft, A.trimRight, A.remove, A.rippleDelete, A.duplicate, A.addText, A.snap, A.undo, A.redo, A.zoomIn, A.zoomOut, A.zoomFit,
+    for (const auto* a : {A.playPause, A.playFullScreen, A.playerWindow, A.previousFrame, A.nextFrame, A.back, A.forward, A.split, A.trimLeft, A.trimRight, A.remove, A.rippleDelete, A.duplicate, A.addText, A.snap, A.undo, A.redo, A.zoomIn, A.zoomOut, A.zoomFit,
                           static_cast<QAction*>(m_import), static_cast<QAction*>(m_export)})
         add(a->text(), a->shortcut().toString(QKeySequence::NativeText));
     add("Zoom the timeline", "Ctrl + mouse wheel");

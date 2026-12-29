@@ -1,9 +1,11 @@
 add_library(fw_ui STATIC
+    AudioPage.cpp AudioPage.h
     Controller.cpp Controller.h
     ExportDialog.cpp ExportDialog.h
     Inspector.cpp Inspector.h
     MainWindow.cpp MainWindow.h
     MediaBin.cpp MediaBin.h
+    PlayerWindow.cpp PlayerWindow.h
     PreviewPanel.cpp PreviewPanel.h
     SidePanel.cpp SidePanel.h
     Theme.cpp Theme.h
@@ -12,7 +14,7 @@ add_library(fw_ui STATIC
     Widgets.cpp Widgets.h
     ${CMAKE_SOURCE_DIR}/resources/theme.qrc)
 set_target_properties(fw_ui PROPERTIES AUTORCC ON)
-target_link_libraries(fw_ui PUBLIC fw_engine Qt6::Widgets Qt6::Svg dwmapi)
+target_link_libraries(fw_ui PUBLIC fw_engine fw_sounds Qt6::Widgets Qt6::Svg dwmapi)
 
 add_executable(Framewright WIN32 main.cpp
     ${CMAKE_SOURCE_DIR}/resources/framewright.rc ${CMAKE_SOURCE_DIR}/resources/framewright.manifest)

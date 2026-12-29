@@ -53,6 +53,13 @@ add_library(fw_core STATIC
     src/timeline/EditOps.cpp src/timeline/EditOps.h)
 target_link_libraries(fw_core PUBLIC fw_options Qt6::Core Qt6::Gui Qt6::Sql)
 
+# Built-in music and sound effects, synthesized on first use.
+add_library(fw_sounds STATIC
+    src/sounds/Effects.cpp src/sounds/Music.cpp src/sounds/Recipes.h
+    src/sounds/SoundLibrary.cpp src/sounds/SoundLibrary.h
+    src/sounds/Synth.cpp src/sounds/Synth.h)
+target_link_libraries(fw_sounds PUBLIC fw_core)
+
 # FFmpeg wrapper.
 add_library(fw_media STATIC
     src/media/AudioDecoder.cpp src/media/AudioDecoder.h
@@ -70,10 +77,12 @@ add_library(fw_engine STATIC
     src/render/Compositor.cpp src/render/Compositor.h
     src/render/TransitionPreviews.cpp src/render/TransitionPreviews.h
     src/render/D3D.cpp src/render/D3D.h
+    src/render/Equalizer.cpp src/render/Equalizer.h
     src/render/Shaders.h
     src/render/SourceCache.cpp src/render/SourceCache.h
     src/preview/AudioOutput.cpp src/preview/AudioOutput.h
     src/preview/PlaybackEngine.cpp src/preview/PlaybackEngine.h
+    src/preview/SoundPlayer.cpp src/preview/SoundPlayer.h
     src/export/Exporter.cpp src/export/Exporter.h)
 target_link_libraries(fw_engine PUBLIC fw_media d3d11 dxgi d3dcompiler ole32 avrt)
 

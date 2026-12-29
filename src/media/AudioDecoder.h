@@ -4,6 +4,7 @@
 #include "media/Ffmpeg.h"
 
 #include <QString>
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -28,6 +29,8 @@ public:
     /// Fills `out` with `frames` stereo frames from source sample `position`. Consecutive positions stream; others seek.
     /// Where the source has no audio the output is silent.
     void read(std::int64_t position, int frames, float* out);
+    /// Length of the file as its header gives it, 0 if unknown.
+    [[nodiscard]] TimeUs duration() const { return std::max<TimeUs>(0, m_format->duration); }
 
 private:
     AudioDecoder() = default;

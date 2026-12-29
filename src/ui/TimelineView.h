@@ -29,6 +29,8 @@ public:
     /// Block of a transition, in the row above its track.
     [[nodiscard]] QRectF transitionRect(const QString& id) const;
     [[nodiscard]] QRectF headerButton(int track, int button) const; ///< 0 mute, 1 hide (video), 2 lock
+    /// Dot that sets the length of a sound's fade. Empty if the clip has none or is too narrow.
+    [[nodiscard]] QRectF fadeHandle(const QString& clipId, ops::Edge edge) const;
 
 signals:
     void zoomChanged(double pps);
@@ -52,8 +54,8 @@ protected:
     bool viewportEvent(QEvent* e) override;
 
 private:
-    enum class Drag { None, Scrub, Press, Move, TrimStart, TrimEnd, TransitionPress, TransitionMove, TransitionTrimStart, TransitionTrimEnd, Marquee };
-    enum class Part { None, Ruler, Header, Lane, Body, StartEdge, EndEdge, Transition, TransitionStart, TransitionEnd };
+    enum class Drag { None, Scrub, Press, Move, TrimStart, TrimEnd, FadeIn, FadeOut, TransitionPress, TransitionMove, TransitionTrimStart, TransitionTrimEnd, Marquee };
+    enum class Part { None, Ruler, Header, Lane, Body, StartEdge, EndEdge, FadeIn, FadeOut, Transition, TransitionStart, TransitionEnd };
     struct Hit {
         Part part = Part::None;
         int track = -1;
@@ -80,6 +82,7 @@ private:
     void dragTo(QPointF pos, Qt::KeyboardModifiers mods);
     void cancelDrag();
     void ensurePlayheadVisible(TimeUs t);
+    void revealSelectedTrack(); ///< scrolls up or down to a clip that was just added
     [[nodiscard]] TimeUs snapThreshold() const { return TimeUs(8.0 / m_pps * kSecond); }
     [[nodiscard]] std::optional<DropGhost> ghostFor(const QMimeData* m, QPointF pos) const;
 
