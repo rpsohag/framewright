@@ -44,6 +44,7 @@ endif()
 # Model, edit operations, storage. No UI, no media libraries.
 add_library(fw_core STATIC
     src/core/Autosave.cpp src/core/Autosave.h
+    src/core/Captions.cpp src/core/Captions.h
     src/core/Effects.cpp src/core/Effects.h
     src/core/EditorSession.cpp src/core/EditorSession.h
     src/core/LibraryStore.cpp src/core/LibraryStore.h
@@ -80,6 +81,7 @@ target_link_libraries(fw_media PUBLIC fw_core FFmpeg::FFmpeg)
 # Direct3D compositor, audio mixer, playback and export.
 add_library(fw_engine STATIC
     src/render/AudioMixer.cpp src/render/AudioMixer.h
+    src/render/CaptionPreviews.cpp src/render/CaptionPreviews.h
     src/render/ClipLayout.cpp src/render/ClipLayout.h
     src/render/Compositor.cpp src/render/Compositor.h
     src/render/TransitionPreviews.cpp src/render/TransitionPreviews.h

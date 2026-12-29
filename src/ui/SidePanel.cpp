@@ -3,6 +3,7 @@
 #include "render/ClipLayout.h"
 #include "render/TransitionPreviews.h"
 #include "ui/AudioPage.h"
+#include "ui/CaptionPage.h"
 #include "ui/Controller.h"
 #include "ui/EffectPage.h"
 #include "ui/MediaBin.h"
@@ -78,11 +79,12 @@ SidePanel::SidePanel(Controller* c, QAction* importAction, QWidget* parent) : QF
     m_pages->addWidget(new StickerPage(c));
     m_pages->addWidget(new EffectPage(c));
     m_pages->addWidget(createTextPage(c));
+    m_pages->addWidget(new CaptionPage(c));
     m_pages->addWidget(createTransitionPage(c));
     auto* group = m_group = new QButtonGroup(this);
     const std::tuple<const char*, const char*, const char*> tabs[] = {{"media", "Media", "Imported files"}, {"audio", "Audio", "Music and sound effects"}, {"sticker", "Stickers", "Stickers to put on the video"},
                                                                       {"effect", "Effects", "Effects to put over the clips"},
-                                                                      {"text", "Text", "Text overlays"}, {"transition", "Transitions", "Transitions between clips"}};
+                                                                      {"text", "Text", "Text overlays"}, {"caption", "Captions", "Captions for what is said"}, {"transition", "Transitions", "Transitions between clips"}};
     int index = 0;
     for (const auto& [icon, name, tip] : tabs) {
         auto* b = new QToolButton;
@@ -92,15 +94,18 @@ SidePanel::SidePanel(Controller* c, QAction* importAction, QWidget* parent) : QF
         b->setText(name);
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         b->setCheckable(true);
-        b->setFixedSize(64, 50);
+        b->setFixedWidth(64);
+        b->setMinimumHeight(43); // closer together in a low window
+        b->setMaximumHeight(50);
+        b->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
         b->setFocusPolicy(Qt::TabFocus);
         b->setToolTip(tip);
         group->addButton(b, index++);
-        rail->addWidget(b);
+        rail->addWidget(b, 100); // before the empty space below
     }
     group->button(0)->setChecked(true);
     connect(group, &QButtonGroup::idClicked, this, &SidePanel::showPage);
-    rail->addStretch();
+    rail->addStretch(1);
     l->addLayout(rail);
     l->addWidget(m_pages, 1);
     setMinimumWidth(230);

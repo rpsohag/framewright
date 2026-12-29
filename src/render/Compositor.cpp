@@ -241,7 +241,7 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block
     Params params;
     if (c.type == ClipType::Text) {
         if (c.text.text.trimmed().isEmpty()) return;
-        pic = m_sources->text(c.text, canvas, c.scale);
+        pic = m_sources->text(c.text, canvas, c.scale, text::momentAt(c.text, t - c.start, c.duration));
     } else {
         pic = m_sources->media(p, c, std::max<TimeUs>(0, c.sourceIn + t - c.start)); // a transition may show it before its start
         if (pic) {

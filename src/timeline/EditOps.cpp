@@ -267,6 +267,57 @@ Clip makeTextClip(const Project& p, const TextStyle& style, double posY)
     return c;
 }
 
+double captionPosition(const Project& p) { return p.height > p.width ? 0.22 : 0.36; }
+
+QSet<QString> addCaptions(Project& p, const QList<CaptionLine>& lines, const CaptionStyle& style)
+{
+    QList<Clip> clips;
+    for (const auto& line : lines) {
+        Clip c = makeTextClip(p, style.look, captionPosition(p));
+        c.text.text = line.text;
+        c.start = roundToFrame(line.start, p.fps);
+        c.duration = roundToFrame(line.start + line.duration, p.fps) - c.start;
+        if (c.duration > 0 && (clips.isEmpty() || c.start >= clips.last().end())) clips.append(c);
+    }
+    if (clips.isEmpty()) return {};
+    const auto fits = [&](const Track& t) {
+        return !t.locked && !t.hidden && std::all_of(clips.cbegin(), clips.cend(), [&](const Clip& c) { return isFree(t, c.start, c.end()); });
+    };
+    int target = -1;
+    for (int i = 0; i < mainVideoTrack(p); ++i)
+        if (fits(p.tracks[i]) && (target < 0 || std::any_of(p.tracks[i].clips.cbegin(), p.tracks[i].clips.cend(), isCaption))) target = i;
+    if (target < 0) target = p.trackIndex(addTrack(p, TrackKind::Video));
+    p.tracks[target].clips.append(clips);
+    tidy(p.tracks[target], p.fps);
+    QSet<QString> ids;
+    for (const auto& c : clips) ids.insert(c.id);
+    return ids;
+}
+
+bool matchCaptions(Project& p, const QString& id)
+{
+    const auto* found = p.clip(id);
+    if (!found || !isCaption(*found)) return false;
+    const Clip from = *found;
+    bool any = false;
+    for (auto& t : p.tracks) {
+        if (t.locked) continue;
+        for (auto& c : t.clips) {
+            if (!isCaption(c) || c.id == id) continue;
+            const QString words = c.text.text;
+            c.text = from.text;
+            c.text.text = words;
+            c.posX = from.posX;
+            c.posY = from.posY;
+            c.scale = from.scale;
+            c.rotation = from.rotation;
+            c.opacity = from.opacity;
+            any = true;
+        }
+    }
+    return any;
+}
+
 QString insertClip(Project& p, Clip clip, int trackIndex, TimeUs start)
 {
     if (trackIndex < 0 || trackIndex >= p.tracks.size()) return {};
@@ -425,6 +476,13 @@ bool splitClips(Project& p, const QSet<QString>& ids, TimeUs t)
             right.duration = left.end() - t;
             const auto* a = p.asset(left.assetId);
             if (left.type == ClipType::Media && a && a->kind != MediaKind::Image) right.sourceIn += t - left.start;
+            if (const auto words = textWords(left.text.text); left.type == ClipType::Text && followsWords(left.text.motion) && words.size() > 1) {
+                qsizetype first = 1; // of the right half: the one that begins closest to the cut
+                const auto off = [&](qsizetype i) { return std::abs(wordStart(words, i, left.duration) - (t - left.start)); };
+                while (first < words.size() - 1 && off(first + 1) < off(first)) ++first;
+                right.text.text = left.text.text.mid(words[first].start);
+                left.text.text = left.text.text.left(words[first].start).trimmed();
+            }
             right.transitions.clear(); // tidy() hands over the ones that now lie in the right half
             right.effects.clear();
             right.fadeIn = 0;

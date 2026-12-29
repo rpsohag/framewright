@@ -55,7 +55,13 @@ Any other is stored with the clip it lies in. If it reaches the end of a clip th
 
 Clips with `"type": "text"` have a `text` object instead of `assetId`, `sourceIn`, `adjust` and `audio`:
 `content`, `family`, `size` (pixels on a canvas whose shorter side is 1080), `color` and `backgroundColor` (`#AARRGGBB`), `bold`,
-`italic`, `align` (`left`, `center`, `right`), `shadow`, `background`.
+`italic`, `align` (`left`, `center`, `right`), `shadow`, `background`. Optional: `outline` (thickness as a share of the size, 0
+to 0.2), `outlineColor`, `glow` (0 to 1), `glowColor`, `weight` (100 to 900, or 0 to go by `bold`), `capitals`, `motion`,
+`accentColor` (of the current word) and `caption`, the id of the caption style that a caption began with. A text without
+`caption` is not a caption.
+
+Motions: `none`, `pop`, `highlight`, `box`, `fill`, `reveal`, `oneWord`, `type`. An unknown one is read as `none`. In all but
+the first two, the words of the text share the duration of the clip, longer words getting more of it.
 
 ## Versions
 

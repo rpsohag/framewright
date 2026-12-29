@@ -7,6 +7,7 @@
 
 #include <QDir>
 #include <QDirIterator>
+#include <QFile>
 #include <QFileInfo>
 #include <cmath>
 
@@ -229,7 +230,13 @@ QStringList Controller::mediaFiles(const QStringList& paths)
 void Controller::importFiles(const QStringList& paths, const std::optional<Placement>& placement)
 {
     QStringList fresh;
+    bool captions = false;
     for (const auto& path : mediaFiles(paths)) {
+        if (isSubtitleFile(path)) {
+            importCaptions(path);
+            captions = true;
+            continue;
+        }
         const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
         const auto& assets = session.project().assets;
         const auto it = std::find_if(assets.cbegin(), assets.cend(), [&](const MediaAsset& a) { return a.path.compare(clean, Qt::CaseInsensitive) == 0; });
@@ -244,7 +251,7 @@ void Controller::importFiles(const QStringList& paths, const std::optional<Place
         fresh.append(path);
     }
     if (!fresh.isEmpty()) media.import(fresh);
-    else if (!paths.isEmpty() && !placement) emit notify(Level::Info, "Nothing new to import: these files are already in the media bin, or the folder contains no media.");
+    else if (!paths.isEmpty() && !placement && !captions) emit notify(Level::Info, "Nothing new to import: these files are already in the media bin, or the folder contains no media.");
 }
 
 void Controller::onImported(const MediaAsset& imported)
@@ -441,6 +448,92 @@ void Controller::addTextClip(int preset, const std::optional<Placement>& where)
     });
     session.select({id});
     emit editTextRequested();
+}
+
+void Controller::applyCaption(int style)
+{
+    const auto& p = session.project();
+    const auto usable = [&](const Clip* c) { return c && isCaption(*c) && !p.tracks[p.trackIndexOfClip(c->id)].locked; };
+    const auto here = [&](const Clip& c) { return playhead() >= c.start && playhead() < c.end(); };
+    QSet<QString> targets;
+    if (const auto* c = selectedClip()) {
+        if (usable(c) && here(*c)) targets.insert(c->id); // elsewhere, the playhead was moved to where the next one should be
+    } else {
+        for (const auto& id : session.selection())
+            if (usable(p.clip(id))) targets.insert(id);
+    }
+    if (targets.isEmpty()) {
+        for (const auto& t : p.tracks)
+            for (const auto& c : t.clips)
+                if (targets.isEmpty() && !t.hidden && here(c) && usable(&c)) targets.insert(c.id);
+    }
+    if (targets.isEmpty()) addCaption(style);
+    else setCaptionStyle(targets, style);
+}
+
+void Controller::setCaptionStyle(const QSet<QString>& clipIds, int style)
+{
+    if (style < 0 || style >= captionStyles().size()) return;
+    m_captionStyle = style;
+    const auto ids = clipIds; // may be the selection
+    session.edit("Caption style", [&](Project& p) {
+        bool changed = false;
+        for (const auto& id : ids) {
+            auto* c = p.clip(id);
+            if (!c || c->type != ClipType::Text || p.tracks[p.trackIndexOfClip(id)].locked) continue;
+            const TextStyle before = c->text;
+            applyCaptionStyle(c->text, captionStyles()[style]);
+            changed |= !(c->text == before);
+        }
+        return changed;
+    });
+    session.select(ids);
+}
+
+void Controller::addCaption(int style, const std::optional<Placement>& where)
+{
+    if (style < 0 || style >= captionStyles().size()) return;
+    m_captionStyle = style;
+    QString id;
+    session.edit("Add caption", [&](Project& p) {
+        Clip c = ops::makeTextClip(p, captionStyles()[style].look, ops::captionPosition(p));
+        if (where && where->position) {
+            c.posX = where->position->x();
+            c.posY = where->position->y();
+        }
+        const TimeUs start = where ? where->start : playhead();
+        if (!where || where->automatic) id = ops::addClipAt(p, c, start);
+        else if (const int track = p.trackIndex(where->trackId); track >= 0) id = ops::insertClip(p, c, track, start);
+        if (id.isEmpty()) id = ops::insertOnNewTrack(p, c, start);
+        return true;
+    });
+    session.select({id});
+    emit editTextRequested();
+}
+
+void Controller::addCaptions(const QList<CaptionLine>& lines)
+{
+    QSet<QString> ids;
+    session.edit("Add captions", [&](Project& p) { return !(ids = ops::addCaptions(p, lines, captionStyles()[m_captionStyle])).isEmpty(); });
+    if (ids.isEmpty()) return;
+    session.select(ids);
+    engine.seek(lines.first().start); // to see one of them
+    emit notify(Level::Info, ids.size() == 1 ? QStringLiteral("1 caption added. Click a style to change it.")
+                                             : QStringLiteral("%1 captions added. They are all selected, so a click on a style changes them together.").arg(ids.size()));
+}
+
+void Controller::importCaptions(const QString& path)
+{
+    const QString name = QFileInfo(path).fileName().toHtmlEscaped();
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        emit notify(Level::Error, QStringLiteral("%1 could not be opened: %2").arg(name, f.errorString().toHtmlEscaped()));
+        return;
+    }
+    constexpr qint64 kTooLarge = 8 << 20; // a whole film has about 100 KB
+    const auto lines = f.size() > kTooLarge ? QList<CaptionLine>{} : readSubtitles(f.readAll());
+    if (lines.isEmpty()) emit notify(Level::Error, QStringLiteral("%1 has no captions that can be read. SRT and VTT files work.").arg(name));
+    else addCaptions(lines);
 }
 
 QStringList Controller::effectTargets() const

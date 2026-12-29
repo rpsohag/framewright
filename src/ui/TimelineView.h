@@ -70,7 +70,7 @@ private:
         TimeUs duration = 0;
         bool transition = false;
         bool effect = false;
-        QString replaces; ///< existing transition or effect under the mouse, whose kind will change
+        QString replaces; ///< existing transition, effect or caption under the mouse, whose kind will change
     };
 
     [[nodiscard]] const Project& project() const { return m_c->session.project(); }

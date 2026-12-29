@@ -56,6 +56,18 @@ struct Transition {
     bool operator==(const Transition&) const = default;
 };
 
+/// What a text does while it is shown. All but the first two follow the words, which share the time of the clip.
+enum class TextMotion {
+    None,
+    Pop,       ///< comes in quickly
+    Highlight, ///< the current word has the accent colour
+    Box,       ///< the current word has a box in the accent colour
+    Fill,      ///< the accent colour runs through the words
+    Reveal,    ///< the words appear one after another and stay
+    OneWord,   ///< only the current word can be seen
+    Type       ///< letter by letter
+};
+
 struct TextStyle {
     QString text;
     QString family = QStringLiteral("Segoe UI");
@@ -67,8 +79,19 @@ struct TextStyle {
     bool shadow = true;
     bool background = false;
     QColor backgroundColor = QColor(0, 0, 0, 170);
+    double outline = 0; ///< thickness as a share of the size, 0..kMaxOutline
+    QColor outlineColor = Qt::black;
+    double glow = 0; ///< 0..1
+    QColor glowColor = QColor(0xff, 0x2d, 0xa0);
+    int weight = 0; ///< 100..900 for fonts with more than two; 0: as `bold` says
+    bool capitals = false;
+    TextMotion motion = TextMotion::None;
+    QColor accentColor = QColor(0xff, 0xd9, 0x2e);
+    QString caption; ///< CaptionStyle that it began with; empty if this is not a caption
     bool operator==(const TextStyle&) const = default;
 };
+
+inline constexpr double kMaxOutline = 0.2;
 
 enum class ClipType { Media, Text };
 

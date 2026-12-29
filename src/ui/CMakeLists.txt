@@ -1,5 +1,7 @@
 add_library(fw_ui STATIC
     AudioPage.cpp AudioPage.h
+    CaptionPage.cpp CaptionPage.h
+    CategoryPage.cpp CategoryPage.h
     Controller.cpp Controller.h
     EffectPage.cpp EffectPage.h
     ExportDialog.cpp ExportDialog.h

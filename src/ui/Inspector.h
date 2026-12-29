@@ -66,7 +66,11 @@ private:
     SliderRow* m_size;
     QToolButton *m_bold, *m_italic, *m_align[3];
     ColorButton *m_color, *m_background;
-    QCheckBox *m_shadow, *m_hasBackground;
+    QCheckBox *m_shadow, *m_hasBackground, *m_capitals;
+    SliderRow *m_outline, *m_glow;
+    ColorButton *m_outlineColor, *m_glowColor, *m_accent;
+    CalmComboBox* m_motion;
+    QPushButton* m_matchCaptions;
 
     SliderRow *m_scale, *m_x, *m_y, *m_rotation, *m_opacity;
     QPushButton *m_fit, *m_fill;

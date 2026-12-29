@@ -220,6 +220,159 @@ private slots:
         QCOMPARE(effectInfo(EffectType::None), nullptr);
     }
 
+    void captionStyleList()
+    {
+        QSet<QString> ids, names, categories;
+        QString category;
+        for (const auto& s : captionStyles()) {
+            QVERIFY(!s.id.isEmpty() && !s.keywords.isEmpty() && textWords(s.look.text).size() > 1);
+            QCOMPARE(s.look.caption, s.id);
+            QCOMPARE(captionStyle(s.id), &s);
+            QVERIFY(s.look.outline <= kMaxOutline && s.look.glow <= 1);
+            if (s.category != category) QVERIFY(!categories.contains(s.category)); // together
+            category = s.category;
+            categories.insert(category);
+            ids.insert(s.id);
+            names.insert(s.name);
+        }
+        QCOMPARE(ids.size(), captionStyles().size());
+        QCOMPARE(names.size(), captionStyles().size());
+        QVERIFY(ids.size() >= 24 && categories.size() >= 5);
+        QVERIFY(!captionStyle("nothing"));
+        TextStyle t{.text = "my words", .size = 300, .align = 0};
+        applyCaptionStyle(t, captionStyles()[3]);
+        QCOMPARE(t.text, "my words");
+        t.text = captionStyles()[3].look.text;
+        QCOMPARE(t, captionStyles()[3].look);
+    }
+
+    void subtitles()
+    {
+        const auto srt = readSubtitles("\xEF\xBB\xBF" "1\r\n00:00:01,000 --> 00:00:03,500\r\n<i>Hello</i> there\r\nyou &amp; me\r\n\r\n"
+                                       "2\r\n00:00:03,000 --> 00:00:05,000 X1:10\r\n{\\an8}Second\r\n\r\n3\r\n01:00:00,000 --> 01:00:01,000\r\n\r\n");
+        QCOMPARE(srt.size(), 2); // the empty one is left out
+        QCOMPARE(srt[0], (CaptionLine{kSecond, 2 * kSecond, "Hello there\nyou & me"})); // until the next begins
+        QCOMPARE(srt[1], (CaptionLine{3 * kSecond, 2 * kSecond, "Second"}));
+        const auto vtt = readSubtitles("WEBVTT\n\nNOTE a remark\n\nintro\n00:05.250 --> 00:07.000 align:start\nLater\n\n00:01.5 --> 00:02.000\nEarlier\n\n00:05.250 --> 00:06.000\n- Both");
+        QCOMPARE(vtt.size(), 2);
+        QCOMPARE(vtt[0], (CaptionLine{kSecond * 3 / 2, kSecond / 2, "Earlier"}));
+        QCOMPARE(vtt[1], (CaptionLine{5250000, 1750000, "Later\n- Both"}));
+        // Other encodings.
+        const QString bangla = QString::fromUtf8("1\n00:00:01,000 --> 00:00:02,000\n\xE0\xA6\xAC\xE0\xA6\xBE\xE0\xA6\x82\xE0\xA6\xB2\xE0\xA6\xBE\n");
+        const auto wide = readSubtitles(QByteArray("\xFF\xFE", 2) + QByteArray(reinterpret_cast<const char*>(bangla.utf16()), bangla.size() * 2));
+        QCOMPARE(wide.size(), 1);
+        QCOMPARE(wide[0].text, bangla.trimmed().section('\n', -1));
+        QCOMPARE(readSubtitles(bangla.toUtf8()), wide);
+        // Nothing sensible.
+        for (const char* junk : {"", "hello", "00:00:05,000 --> 00:00:01,000\nbackwards", "--> \n\n", "99999999999:00:00,000 --> 99999999999:00:01,000\nfar"}) QVERIFY(readSubtitles(junk).isEmpty());
+        QVERIFY(isSubtitleFile("C:/a.SRT") && isSubtitleFile("b.vtt") && !isSubtitleFile("srt.mp4"));
+    }
+
+    void captionsFromWriting()
+    {
+        const auto all = captionsFromText("  Hello  and welcome! \n\nToday I will show you something new, and after that we will have a look at the results together.\n", 5 * kSecond);
+        QVERIFY(all.size() >= 4);
+        QCOMPARE(all[0].text, "Hello and welcome!");
+        QCOMPARE(all[0].start, 5 * kSecond);
+        QStringList words;
+        for (int i = 0; i < all.size(); ++i) {
+            QVERIFY(all[i].text.size() <= 42);
+            QVERIFY(all[i].duration >= kSecond && all[i].duration <= 6 * kSecond);
+            if (i) QCOMPARE(all[i].start, all[i - 1].start + all[i - 1].duration);
+            words.append(all[i].text);
+        }
+        QCOMPARE(words.join(' '), "Hello and welcome! Today I will show you something new, and after that we will have a look at the results together.");
+        QVERIFY(captionsFromText(" \n \n", 0).isEmpty());
+        QCOMPARE(captionsFromText(QString(200, 'x'), 0).size(), 1); // cannot be divided
+        QCOMPARE(captionsFromText(QString(100, 'x') + " and more", 0).size(), 2);
+    }
+
+    void captionsOnTheTimeline()
+    {
+        Fixture f;
+        f.add(0, 10 * kSecond);
+        const auto& style = *captionStyle("karaoke");
+        const QList<CaptionLine> lines{{kSecond, kSecond, "one two three four"}, {2 * kSecond, 1234567, "five six"}, {4 * kSecond, 1000, "too short"}};
+        auto ids = ops::addCaptions(f.p, lines, style);
+        QCOMPARE(ids.size(), 2);
+        QCOMPARE(f.p.trackCount(TrackKind::Video), 2);
+        QCOMPARE(f.p.tracks[0].clips.size(), 2); // over the video
+        QCOMPARE(f.p.tracks[0].clips[0].text.text, "one two three four");
+        QCOMPARE(f.p.tracks[0].clips[1].start, 2 * kSecond);
+        QVERIFY(isCaption(f.p.tracks[0].clips[0]));
+        QCOMPARE(violation(f.p), QString());
+        // Where there is room they share the track, and otherwise get a new one.
+        QCOMPARE(ops::addCaptions(f.p, {{6 * kSecond, kSecond, "later"}}, style).size(), 1);
+        QCOMPARE(f.p.trackCount(TrackKind::Video), 2);
+        QCOMPARE(ops::addCaptions(f.p, {{kSecond, kSecond, "same time"}, {8 * kSecond, kSecond, "free"}}, style).size(), 2);
+        QCOMPARE(f.p.trackCount(TrackKind::Video), 3);
+        QVERIFY(ops::addCaptions(f.p, {}, style).isEmpty());
+        QCOMPARE(f.p.trackCount(TrackKind::Video), 3);
+
+        // Same look for all, but not for other texts; each keeps its words and time.
+        const QString title = ops::insertOnNewTrack(f.p, ops::makeTextClip(f.p, {.text = "Title"}), 0);
+        Clip& from = f.p.tracks[f.p.trackIndexOfClip(*ids.cbegin())].clips[0];
+        from.text.size = 99;
+        from.posY = -0.3;
+        const Clip look = from;
+        const auto titleBefore = f.p.clip(title)->text;
+        QVERIFY(ops::matchCaptions(f.p, look.id));
+        int captions = 0;
+        for (const auto& t : f.p.tracks)
+            for (const auto& c : t.clips)
+                if (isCaption(c)) {
+                    ++captions;
+                    QCOMPARE(c.text.size, 99);
+                    QCOMPARE(c.posY, -0.3);
+                    QVERIFY(c.id == look.id || c.text.text != look.text.text);
+                }
+        QCOMPARE(captions, 5);
+        QCOMPARE(f.p.clip(title)->text, titleBefore);
+        QVERIFY(!ops::matchCaptions(f.p, title));
+
+        // Split: each half has its words if they take turns, else both have all of them.
+        QVERIFY(ops::splitClips(f.p, {look.id}, kSecond * 3 / 2));
+        const auto& t = f.p.tracks[f.p.trackIndexOfClip(look.id)];
+        QCOMPARE(t.clips[0].text.text + '|' + t.clips[1].text.text, "one two|three four");
+        const QString still = *ops::addCaptions(f.p, {{20 * kSecond, 2 * kSecond, "all of it"}}, *captionStyle("classic")).cbegin();
+        QVERIFY(ops::splitClips(f.p, {still}, 21 * kSecond));
+        const auto& s = f.p.tracks[f.p.trackIndexOfClip(still)].clips;
+        QCOMPARE(s.last().text.text, "all of it");
+        QCOMPARE(s[s.size() - 2].text.text, "all of it");
+        QCOMPARE(violation(f.p), QString());
+    }
+
+    void captionsInTheProjectFile()
+    {
+        Fixture f;
+        QString error;
+        QList<CaptionLine> lines;
+        for (int i = 0; i < captionStyles().size(); ++i) {
+            const auto id = *ops::addCaptions(f.p, {{i * kSecond, kSecond, "words"}}, captionStyles()[i]).cbegin();
+            f.p.clip(id)->text.color.setAlpha(100 + i);
+        }
+        const QByteArray json = ProjectFile::toJson(f.p, {});
+        const auto back = ProjectFile::fromJson(json, {}, &error);
+        QVERIFY2(back, qPrintable(error));
+        QCOMPARE(back->tracks, f.p.tracks);
+        // Texts from before there were captions look as they did.
+        auto doc = QJsonDocument::fromJson(json).object();
+        auto tracks = doc["tracks"].toArray();
+        auto track = tracks[0].toObject();
+        auto clips = track["clips"].toArray();
+        auto clip = clips[0].toObject();
+        clip["text"] = QJsonObject{{"content", "old"}, {"size", 80}, {"motion", "dance"}, {"outline", 50}, {"glowColor", "?"}};
+        clips = {clip};
+        track["clips"] = clips;
+        tracks[0] = track;
+        doc["tracks"] = tracks;
+        const auto old = ProjectFile::fromJson(QJsonDocument(doc).toJson(), {}, &error);
+        QVERIFY2(old, qPrintable(error));
+        TextStyle expected{.text = "old"};
+        expected.outline = kMaxOutline; // the strangest numbers are brought into range
+        QCOMPARE(old->tracks[0].clips[0].text, expected);
+    }
+
     void effectBlocks()
     {
         Fixture f;

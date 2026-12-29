@@ -1,7 +1,7 @@
 # Framewright
 
 A video editor for Windows with a media bin, live preview, multitrack timeline, picture effects, built-in
-music, sound effects and stickers, and MP4 export.
+music, sound effects, stickers and caption styles, and MP4 export.
 Written in C++20 with Qt 6 Widgets, FFmpeg and Direct3D 11. Everything stays on your computer.
 
 ## Build and run
@@ -66,10 +66,16 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    drag a block to move it and its edges to make it longer or shorter, also across cuts. Select it to change its kind,
    strength and length on the right; Delete removes it. Each track has room for one effect at a time. Clicking or dropping
    another one in the same place changes its kind.
-9. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
+9. Open **Captions** for 27 styles in 6 categories: basic, word by word, bold and social, glow, playful and elegant. Click one
+   to add a caption at the playhead and type its words on the right, or drag it to the timeline or the picture. In the
+   word-by-word styles the words light up, appear or change one after another, sharing the time of the caption. For many
+   captions at once, **Paste text** makes one for each line you write, and **Import SRT** reads subtitle files (SRT and VTT).
+   With captions selected, a click on another style changes them and keeps the words. Outline, glow, animation and colours
+   are on the right, and **Apply to all captions** gives the others the same look and place.
+10. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
    Shift+F11 opens it in a separate window, for example on a second monitor, while you keep editing. Double-click the video
    or press F11 there to switch between window and full screen. The picture always keeps its shape.
-10. Press **Export** (Ctrl+E).
+11. Press **Export** (Ctrl+E).
 
 | Key | Action | Key | Action |
 |---|---|---|---|
@@ -86,7 +92,8 @@ to restore them on the next start.
 
 ## Limits
 
-- **Not available:** clip speed changes, keyframe animation, animated stickers, echo and noise removal, subtitle import, nested sequences, and
+- **Not available:** clip speed changes, keyframe animation, animated stickers, echo and noise removal, captions from
+  speech, subtitle export, nested sequences, and
   recording. The program does not show buttons for them.
 - Export is H.264 video with AAC audio in MP4, 8-bit standard dynamic range. HDR footage is converted with a simple tone
   curve that has not been checked against reference footage.

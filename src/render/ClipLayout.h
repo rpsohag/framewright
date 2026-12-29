@@ -16,9 +16,19 @@ namespace fw {
 [[nodiscard]] QTransform clipTransform(const Clip& c, QSizeF canvas);
 
 namespace text {
+/// What a moving text looks like at some time. There are only so many, so that their pictures can be kept.
+struct Moment {
+    static constexpr int kSteps = 10;
+    int word = -1;     ///< whose turn it is, or how many letters have been typed; -1: nothing moves, all of it is shown
+    int step = kSteps; ///< how far that word, or the whole text, has come
+    bool operator==(const Moment&) const = default;
+};
+[[nodiscard]] Moment momentAt(const TextStyle& style, TimeUs t, TimeUs duration);
+
+/// Includes the room for outline and glow, and is the same at every moment.
 [[nodiscard]] QSizeF measure(const TextStyle& style, QSizeF canvas);
 /// Rasterizes the text at `scale` times its natural size, premultiplied.
-[[nodiscard]] QImage render(const TextStyle& style, QSizeF canvas, double scale);
+[[nodiscard]] QImage render(const TextStyle& style, QSizeF canvas, double scale, Moment moment = {});
 } // namespace text
 
 } // namespace fw

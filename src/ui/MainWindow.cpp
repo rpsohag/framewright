@@ -399,7 +399,7 @@ void MainWindow::importDialog()
     const auto pattern = [](const QStringList& ext) { return "*." + ext.join(" *."); };
     const QString v = pattern(MediaProbe::videoExtensions()), a = pattern(MediaProbe::audioExtensions()), i = pattern(MediaProbe::imageExtensions());
     const auto files = QFileDialog::getOpenFileNames(this, "Import media", lastFolder("import/folder", QStandardPaths::MoviesLocation),
-                                                     QStringLiteral("Media files (%1 %2 %3);;Video (%1);;Audio (%2);;Images (%3);;All files (*)").arg(v, a, i));
+                                                     QStringLiteral("Media files (%1 %2 %3 *.srt *.vtt);;Video (%1);;Audio (%2);;Images (%3);;Captions (*.srt *.vtt);;All files (*)").arg(v, a, i));
     if (files.isEmpty()) return;
     QSettings().setValue("import/folder", QFileInfo(files.first()).absolutePath());
     m_c.importFiles(files);

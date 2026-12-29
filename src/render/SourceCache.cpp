@@ -5,6 +5,7 @@
 #include "media/MediaProbe.h"
 #include "render/ClipLayout.h"
 
+#include <QDebug>
 #include <QDir>
 #include <QFileInfo>
 
@@ -96,16 +97,16 @@ const GpuPicture* SourceCache::media(const Project& p, const Clip& c, TimeUs sou
     return s.picture ? &s.picture : nullptr;
 }
 
-const GpuPicture* SourceCache::text(const TextStyle& t, QSizeF canvas, double scale)
+const GpuPicture* SourceCache::text(const TextStyle& t, QSizeF canvas, double scale, text::Moment moment)
 {
-    const QString key = QStringLiteral("%1|%2|%3|%4|%5%6%7%8%9|%10|%11x%12|")
-                            .arg(t.family).arg(t.size).arg(t.color.rgba()).arg(t.backgroundColor.rgba())
-                            .arg(int(t.bold)).arg(int(t.italic)).arg(t.align).arg(int(t.shadow)).arg(int(t.background))
-                            .arg(scale, 0, 'f', 3).arg(canvas.width()).arg(canvas.height()) + t.text;
+    QString key;
+    QDebug(&key).nospace() << t.family << t.size << t.color.rgba() << t.backgroundColor.rgba() << t.bold << t.italic << t.align << t.shadow << t.background
+                           << '|' << t.outline << t.outlineColor.rgba() << '|' << t.glow << t.glowColor.rgba() << t.weight << t.capitals << int(t.motion) << '|' << t.accentColor.rgba()
+                           << t.caption.isEmpty() << '|' << moment.word << '|' << moment.step << '|' << qRound(scale * 1000) << canvas << t.text;
     auto& e = m_texts[key];
     e.lastUsed = m_frame;
     if (!e.picture) {
-        const QImage img = text::render(t, canvas, scale);
+        const QImage img = text::render(t, canvas, scale, moment);
         if (!uploadImage(e.picture, img, GpuPicture::Kind::Premultiplied)) return nullptr;
     }
     return &e.picture;

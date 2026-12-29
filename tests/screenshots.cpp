@@ -113,6 +113,18 @@ int main(int argc, char** argv)
     c.placeEffect(EffectType::HeartDrift, c.session.project().trackIndexOfClip(clipOf(0)), kSecond / 2);
     QTest::qWait(3000); // the previews are made on first use
     shoot(w, out + "3c-effects.png");
+    w.findChild<SidePanel*>()->showPage(SidePanel::Captions);
+    c.engine.seek(7 * kSecond);
+    c.addCaptions(captionsFromText("Today I will show you something new\nFollow along with me", 7 * kSecond));
+    c.setCaptionStyle(c.session.selection(), 6);
+    c.engine.seek(7 * kSecond + 700000);
+    for (const auto& id : c.session.selection())
+        if (c.session.project().clip(id)->start == 7 * kSecond) {
+            c.session.select({id});
+            break;
+        }
+    QTest::qWait(3000); // the previews are made on first use
+    shoot(w, out + "3d-captions.png");
     c.session.select({});
     w.resize(1000, 640);
     shoot(w, out + "4-small.png");

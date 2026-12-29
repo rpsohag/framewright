@@ -2,6 +2,7 @@
 
 #include "core/Model.h"
 #include "media/VideoDecoder.h"
+#include "render/ClipLayout.h"
 #include "render/D3D.h"
 
 #include <QHash>
@@ -37,7 +38,7 @@ public:
 
     /// Null when the media is missing or cannot be decoded; an error is then queued once per file.
     [[nodiscard]] const GpuPicture* media(const Project& p, const Clip& c, TimeUs sourceTime);
-    [[nodiscard]] const GpuPicture* text(const TextStyle& style, QSizeF canvas, double scale);
+    [[nodiscard]] const GpuPicture* text(const TextStyle& style, QSizeF canvas, double scale, text::Moment moment = {});
     void prefetch(const Project& p, const Clip& c, TimeUs sourceTime);
     /// Call once per rendered frame.
     void nextFrame();

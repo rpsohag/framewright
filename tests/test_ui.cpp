@@ -13,6 +13,7 @@
 #include "ui/Widgets.h"
 
 #include <QCheckBox>
+#include <QDialog>
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QLineEdit>
@@ -27,6 +28,7 @@
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QToolButton>
 #include <QUrl>
 
@@ -292,6 +294,152 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!project().assets[0].missing, 10000);
         QVERIFY(QFileInfo::exists(project().assets[0].path));
         c.session.markSaved(file);
+    }
+
+    void captionLibrary()
+    {
+        importAll({media("pattern_1080p.mp4")});
+        auto& c = m_window->controller();
+        c.addAssetsToTimeline({project().assets[0].id});
+        const QString video = project().tracks[0].clips[0].id;
+        auto* side = m_window->findChild<SidePanel*>();
+        side->showPage(SidePanel::Captions);
+        const auto tile = [&](const char* id) { return static_cast<PresetTile*>(m_window->findChild<QAbstractButton*>(QStringLiteral("caption-") + id)); };
+        const auto captions = [&] {
+            QList<Clip> out;
+            for (const auto& t : project().tracks)
+                for (const auto& k : t.clips)
+                    if (isCaption(k)) out.append(k);
+            return out;
+        };
+        const auto now = [&] { return *c.selectedClip(); };
+
+        // Categories and search.
+        QAbstractButton* glow = nullptr;
+        for (auto* b : side->findChildren<QToolButton*>("chip"))
+            if (b->text() == "Glow" && b->isVisible()) glow = b;
+        QVERIFY(glow && tile("classic")->isVisible());
+        glow->click();
+        QVERIFY(tile("neon-pink")->isVisible() && !tile("classic")->isVisible());
+        auto* search = m_window->findChild<QLineEdit*>("captionSearch");
+        search->setText("wedding");
+        QVERIFY(tile("script")->isVisible() && !tile("neon-pink")->isVisible());
+        search->clear();
+
+        // A click adds one at the playhead, over the video, ready for typing.
+        c.session.select({});
+        c.engine.seek(kSecond);
+        tile("karaoke")->click();
+        QCOMPARE(captions().size(), 1);
+        QCOMPARE(now().start, kSecond);
+        QCOMPARE(now().text.caption, "karaoke");
+        QVERIFY(project().trackIndexOfClip(now().id) < project().trackIndexOfClip(video));
+        auto* edit = m_window->findChild<Inspector*>()->findChild<QPlainTextEdit*>();
+        QVERIFY(activate(m_window.get()));
+        QTRY_VERIFY(edit->hasFocus());
+        QTest::keyClicks(edit, "my own words");
+        QCOMPARE(now().text.text, "my own words");
+        QVERIFY(tile("karaoke")->isOn() && !tile("neon-pink")->isOn());
+        // Another click changes its style and not its words.
+        tile("neon-pink")->click();
+        QCOMPARE(captions().size(), 1);
+        QCOMPARE(now().text.caption, "neon-pink");
+        QCOMPARE(now().text.text, "my own words");
+        QVERIFY(tile("neon-pink")->isOn() && !tile("karaoke")->isOn());
+
+        // Its properties on the right.
+        const auto spin = [&](const char* name) { return m_window->findChild<QWidget*>(name)->findChild<QDoubleSpinBox*>(); };
+        spin("textOutline")->setValue(50);
+        QCOMPARE(now().text.outline, 0.5 * kMaxOutline);
+        spin("textGlow")->setValue(10);
+        QCOMPARE(now().text.glow, 0.1);
+        auto* motion = m_window->findChild<QComboBox*>("textMotion");
+        motion->setCurrentIndex(motion->findData(int(TextMotion::Box)));
+        emit motion->activated(motion->currentIndex());
+        QCOMPARE(now().text.motion, TextMotion::Box);
+        auto* match = m_window->findChild<QPushButton*>("matchCaptions");
+        QVERIFY(!match->isVisible()); // there is only one
+
+        // Moved to where nothing is shown, the playhead asks for a second one.
+        c.engine.seek(5 * kSecond);
+        tile("classic")->click();
+        QCOMPARE(captions().size(), 2);
+        QCOMPARE(now().start, 5 * kSecond);
+        QVERIFY(match->isVisible());
+        match->click();
+        for (const auto& k : captions()) QCOMPARE(k.text.caption, "classic");
+        c.actions.undo->trigger();
+        QCOMPARE(captions()[0].text.caption, "neon-pink");
+
+        // Written text, with the real dialog.
+        bool opened = false;
+        QTimer::singleShot(0, this, [&] {
+            auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!d) return;
+            auto* add = d->findChild<QPushButton*>("primary");
+            opened = add && !add->isEnabled();
+            d->findChild<QPlainTextEdit*>()->setPlainText("Line one\nLine two\nLine three");
+            opened &= add->isEnabled();
+            add->click();
+        });
+        c.engine.seek(20 * kSecond);
+        m_window->findChild<QPushButton*>("captionWrite")->click();
+        QVERIFY(opened);
+        QCOMPARE(captions().size(), 5);
+        QCOMPARE(session().selection().size(), 3);
+        QCOMPARE(project().clip(*session().selection().cbegin())->text.caption, "classic"); // the last one used
+        tile("loud")->click(); // for all three
+        QCOMPARE(captions().size(), 5);
+        const auto all = captions();
+        QCOMPARE(std::count_if(all.cbegin(), all.cend(), [](const Clip& k) { return k.text.caption == "loud"; }), 3);
+        c.actions.undo->trigger();
+        c.actions.undo->trigger();
+        QCOMPARE(captions().size(), 2);
+
+        // A subtitle file, brought in like any other file.
+        QFile srt(m_dir.filePath("film.srt"));
+        QVERIFY(srt.open(QIODevice::WriteOnly));
+        srt.write("1\n00:00:30,000 --> 00:00:31,000\nFirst\n\n2\n00:00:32,000 --> 00:00:34,000\nSecond\n");
+        srt.close();
+        c.importFiles({srt.fileName()});
+        QCOMPARE(captions().size(), 4);
+        QCOMPARE(project().assets.size(), 1);
+        QFile bad(m_dir.filePath("bad.srt"));
+        QVERIFY(bad.open(QIODevice::WriteOnly));
+        bad.write("nothing");
+        bad.close();
+        QSignalSpy notes(&c, &Controller::notify);
+        c.importCaptions(bad.fileName());
+        c.importCaptions(m_dir.filePath("gone.srt"));
+        QCOMPARE(notes.size(), 2);
+        QCOMPARE(captions().size(), 4);
+
+        // Dropped on the timeline: on a caption it changes that, on the video it goes over it.
+        m_view->zoomToFit();
+        QMimeData m;
+        const auto style = [&](const char* id) { m.setData(mime::kCaption, QByteArray::number(captionStyle(id) - captionStyles().constData())); };
+        const auto send = [&](QWidget* target, QPointF at) {
+            QDragEnterEvent enter(at.toPoint(), Qt::CopyAction, &m, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(target, &enter);
+            QDropEvent drop(at, Qt::CopyAction, &m, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(target, &drop);
+        };
+        style("golden");
+        const QString first = captions()[0].id;
+        send(canvas(), m_view->clipRect(first).center());
+        QCOMPARE(captions().size(), 4);
+        QCOMPARE(project().clip(first)->text.caption, "golden");
+        send(canvas(), m_view->clipRect(video).center());
+        QCOMPARE(captions().size(), 5);
+        QVERIFY(project().trackIndexOfClip(now().id) < project().trackIndexOfClip(video));
+        QVERIFY(now().start < 6 * kSecond);
+        // Dropped on the picture: at the playhead, where the mouse is.
+        c.engine.seek(50 * kSecond);
+        auto* picture = m_window->findChild<PreviewSurface*>();
+        send(picture, QPointF(picture->width() / 2.0, picture->height() * 0.25));
+        QCOMPARE(captions().size(), 6);
+        QCOMPARE(now().start, 50 * kSecond);
+        QVERIFY(now().posY < -0.1);
     }
 
     void effectLibrary()

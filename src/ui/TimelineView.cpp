@@ -404,6 +404,10 @@ void TimelineView::paintClip(QPainter& p, const Clip& c, const QRectF& r, bool l
         theme::icon("mute", QColor(255, 255, 255, 190)).paint(&p, QRectF(lx, r.top() + 2, 13, 13).toRect());
         lx += 17;
     }
+    if (isCaption(c) && r.width() > 40) {
+        theme::icon("caption", QColor(255, 255, 255, 190)).paint(&p, QRectF(lx, r.top() + 2, 13, 13).toRect());
+        lx += 17;
+    }
     if (missing) {
         theme::icon("warning", Qt::white).paint(&p, QRectF(lx, r.top() + 2, 13, 13).toRect());
         lx += 17;
@@ -1046,6 +1050,16 @@ std::optional<TimelineView::DropGhost> TimelineView::ghostFor(const QMimeData* m
         g.duration = ops::kDefaultStillDuration;
     } else if (m->hasFormat(mime::kText)) {
         g.duration = 3 * kSecond;
+    } else if (m->hasFormat(mime::kCaption)) {
+        const Hit h = hitTest(pos);
+        if (const auto* c = project().clip(h.clip); c && isCaption(*c) && !project().tracks[h.track].locked) {
+            g.replaces = c->id;
+            g.track = h.track;
+            g.start = c->start;
+            g.duration = c->duration;
+            return g;
+        }
+        g.duration = 3 * kSecond;
     } else if (m->hasUrls()) {
         const QString suffix = QFileInfo(m->urls().first().toLocalFile()).suffix().toLower();
         g.kind = MediaProbe::audioExtensions().contains(suffix) ? TrackKind::Audio : TrackKind::Video;
@@ -1064,8 +1078,8 @@ std::optional<TimelineView::DropGhost> TimelineView::ghostFor(const QMimeData* m
     if (over >= 0) {
         const int video = project().trackCount(TrackKind::Video);
         g.track = project().tracks[over].kind == g.kind ? over : g.kind == TrackKind::Video ? video - 1 : video;
-        // A sticker dropped on a clip goes over it, not behind the last one.
-        if (m->hasFormat(mime::kSticker) && !ops::isFree(project().tracks[g.track], g.start, g.start + g.duration)) g.track = ops::overlayTrack(project(), g.start, g.start + g.duration);
+        // A sticker or caption dropped on a clip goes over it, not behind the last one.
+        if ((m->hasFormat(mime::kSticker) || m->hasFormat(mime::kCaption)) && !ops::isFree(project().tracks[g.track], g.start, g.start + g.duration)) g.track = ops::overlayTrack(project(), g.start, g.start + g.duration);
         if (g.track < 0 || project().tracks[g.track].locked) g.track = -1;
         else g.start = ops::nearestFreeStart(project().tracks[g.track], g.start, g.duration);
     }
@@ -1113,6 +1127,10 @@ void TimelineView::dropEvent(QDropEvent* e)
     const Controller::Placement where{.trackId = g->track >= 0 ? project().tracks[g->track].id : QString(), .start = g->start};
     if (m->hasFormat(mime::kText)) {
         m_c->addTextClip(m->data(mime::kText).toInt(), where);
+    } else if (m->hasFormat(mime::kCaption)) {
+        const int style = m->data(mime::kCaption).toInt();
+        if (g->replaces.isEmpty()) m_c->addCaption(style, where);
+        else m_c->setCaptionStyle({g->replaces}, style);
     } else if (m->hasFormat(mime::kSound)) {
         m_c->addSound(QString::fromUtf8(m->data(mime::kSound)), where);
     } else if (m->hasFormat(mime::kSticker)) {

@@ -191,7 +191,7 @@ void Inspector::buildText()
     m_bold = iconButton("bold", "Bold");
     m_italic = iconButton("italic", "Italic");
     for (auto* b : {m_bold, m_italic}) b->setCheckable(true);
-    connect(m_bold, &QToolButton::clicked, this, [this](bool on) { editText("Bold", [=](TextStyle& t) { t.bold = on; }); });
+    connect(m_bold, &QToolButton::clicked, this, [this](bool on) { editText("Bold", [=](TextStyle& t) { t.bold = on; t.weight = 0; }); });
     connect(m_italic, &QToolButton::clicked, this, [this](bool on) { editText("Italic", [=](TextStyle& t) { t.italic = on; }); });
     row->addWidget(m_bold);
     row->addWidget(m_italic);
@@ -224,6 +224,55 @@ void Inspector::buildText()
     extra->addStretch();
     extra->addWidget(m_background);
     l->addLayout(extra);
+
+    const auto withColour = [&](SliderRow* slider, ColorButton* colour) {
+        auto* line = new QHBoxLayout;
+        line->setSpacing(4);
+        line->addWidget(slider, 1);
+        line->addWidget(colour);
+        l->addLayout(line);
+    };
+    m_outline = bind(new SliderRow("Outline", {0, 100, 1, 0, 0, "%"}), "Outline", [](Clip& c, double v) { c.text.outline = v / 100 * kMaxOutline; });
+    m_outline->setObjectName("textOutline");
+    m_outlineColor = new ColorButton("Outline colour");
+    connect(m_outlineColor, &ColorButton::colorPicked, this, [this](const QColor& c) { editText("Outline colour", [=](TextStyle& t) { t.outlineColor = c; if (t.outline <= 0) t.outline = 0.07; }); });
+    withColour(m_outline, m_outlineColor);
+    m_glow = bind(new SliderRow("Glow", {0, 100, 1, 0, 0, "%"}), "Glow", [](Clip& c, double v) { c.text.glow = v / 100; });
+    m_glow->setObjectName("textGlow");
+    m_glowColor = new ColorButton("Glow colour");
+    connect(m_glowColor, &ColorButton::colorPicked, this, [this](const QColor& c) { editText("Glow colour", [=](TextStyle& t) { t.glowColor = c; if (t.glow <= 0) t.glow = 0.6; }); });
+    withColour(m_glow, m_glowColor);
+
+    auto* motion = new QHBoxLayout;
+    motion->setSpacing(4);
+    auto* ml = new QLabel("Animation");
+    ml->setObjectName("dim");
+    ml->setFixedWidth(68);
+    motion->addWidget(ml);
+    m_motion = new CalmComboBox;
+    m_motion->setObjectName("textMotion");
+    m_motion->setAccessibleName("Animation");
+    for (const auto& [kind, name] : {std::pair{TextMotion::None, "None"}, {TextMotion::Pop, "Pop in"}, {TextMotion::Highlight, "Highlight words"}, {TextMotion::Box, "Box behind words"},
+                                     {TextMotion::Fill, "Karaoke"}, {TextMotion::Reveal, "Word after word"}, {TextMotion::OneWord, "One word at a time"}, {TextMotion::Type, "Typewriter"}})
+        m_motion->addItem(name, int(kind));
+    m_motion->setMinimumWidth(60);
+    m_motion->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    connect(m_motion, &QComboBox::activated, this, [this](int row) { editText("Text animation", [&](TextStyle& t) { t.motion = TextMotion(m_motion->itemData(row).toInt()); }); });
+    motion->addWidget(m_motion, 1);
+    m_accent = new ColorButton("Colour of the current word");
+    connect(m_accent, &ColorButton::colorPicked, this, [this](const QColor& c) { editText("Word colour", [=](TextStyle& t) { t.accentColor = c; }); });
+    motion->addWidget(m_accent);
+    l->addLayout(motion);
+    m_capitals = new QCheckBox("Capital letters");
+    connect(m_capitals, &QCheckBox::clicked, this, [this](bool on) { editText("Capital letters", [=](TextStyle& t) { t.capitals = on; }); });
+    l->addWidget(m_capitals);
+    m_matchCaptions = new QPushButton("Apply to all captions");
+    m_matchCaptions->setObjectName("matchCaptions");
+    m_matchCaptions->setToolTip("Give every caption this style, size and position. Their words stay.");
+    connect(m_matchCaptions, &QPushButton::clicked, this, [this] {
+        if (const auto* c = m_c->selectedClip()) m_c->session.edit("Apply to all captions", [id = c->id](Project& p) { return ops::matchCaptions(p, id); });
+    });
+    l->addWidget(m_matchCaptions);
 }
 
 void Inspector::buildTransform()
@@ -518,7 +567,7 @@ void Inspector::refresh()
     m_subtitle->setWordWrap(false);
     const int ti = p.trackIndexOfClip(c->id);
     const bool locked = p.tracks[ti].locked;
-    setTitle(p.clipLabel(*c), QStringLiteral("%1 on %2, %3 s%4").arg(text ? "Text" : visual ? "Clip" : "Audio", p.trackLabel(ti)).arg(seconds(c->duration), 0, 'f', 2)
+    setTitle(p.clipLabel(*c), QStringLiteral("%1 on %2, %3 s%4").arg(isCaption(*c) ? "Caption" : text ? "Text" : visual ? "Clip" : "Audio", p.trackLabel(ti)).arg(seconds(c->duration), 0, 'f', 2)
                                   .arg(locked ? ", track locked" : ""));
     for (auto* w : {m_textBox, m_transformBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setEnabled(!locked);
 
@@ -528,13 +577,24 @@ void Inspector::refresh()
         if (m_text->toPlainText() != t.text) m_text->setPlainText(t.text); // resetting would move the cursor while typing
         if (m_font->currentFont().family() != t.family) m_font->setCurrentFont(QFont(t.family));
         m_size->setValue(t.size);
-        m_bold->setChecked(t.bold);
+        m_bold->setChecked(t.weight > 0 ? t.weight >= QFont::DemiBold : t.bold);
         m_italic->setChecked(t.italic);
         m_align[std::clamp(t.align, 0, 2)]->setChecked(true);
         m_color->setColor(t.color);
         m_background->setColor(t.backgroundColor);
         m_shadow->setChecked(t.shadow);
         m_hasBackground->setChecked(t.background);
+        m_outline->setValue(t.outline / kMaxOutline * 100);
+        m_outlineColor->setColor(t.outlineColor);
+        m_glow->setValue(t.glow * 100);
+        m_glowColor->setColor(t.glowColor);
+        m_capitals->setChecked(t.capitals);
+        m_motion->setCurrentIndex(m_motion->findData(int(t.motion)));
+        m_accent->setColor(t.accentColor);
+        m_accent->setVisible(t.motion == TextMotion::Highlight || t.motion == TextMotion::Box || t.motion == TextMotion::Fill);
+        qsizetype captions = 0;
+        for (const auto& track : p.tracks) captions += std::count_if(track.clips.cbegin(), track.clips.cend(), isCaption);
+        m_matchCaptions->setVisible(isCaption(*c) && captions > 1);
     }
     m_fit->setVisible(!text);
     m_fill->setVisible(!text);

@@ -31,6 +31,8 @@ constexpr EnumName<TransitionType> kTransitions[] = {
     {TransitionType::Spin, "spin"}, {TransitionType::Pixelate, "pixelate"}, {TransitionType::Glitch, "glitch"},
     {TransitionType::Ripple, "ripple"}};
 static_assert(std::size(kTransitions) == kTransitionCount);
+constexpr EnumName<TextMotion> kMotions[] = {{TextMotion::None, "none"}, {TextMotion::Pop, "pop"}, {TextMotion::Highlight, "highlight"}, {TextMotion::Box, "box"},
+                                             {TextMotion::Fill, "fill"}, {TextMotion::Reveal, "reveal"}, {TextMotion::OneWord, "oneWord"}, {TextMotion::Type, "type"}};
 constexpr const char* kAligns[] = {"left", "center", "right"};
 
 template <typename E, std::size_t N> QString enumName(const EnumName<E> (&table)[N], E v)
@@ -111,7 +113,9 @@ QJsonObject clipToJson(const Clip& c)
         const auto& t = c.text;
         o["text"] = QJsonObject{{"content", t.text}, {"family", t.family}, {"size", t.size}, {"color", t.color.name(QColor::HexArgb)},
                                 {"bold", t.bold}, {"italic", t.italic}, {"align", kAligns[std::clamp(t.align, 0, 2)]}, {"shadow", t.shadow},
-                                {"background", t.background}, {"backgroundColor", t.backgroundColor.name(QColor::HexArgb)}};
+                                {"background", t.background}, {"backgroundColor", t.backgroundColor.name(QColor::HexArgb)},
+                                {"outline", t.outline}, {"outlineColor", t.outlineColor.name(QColor::HexArgb)}, {"glow", t.glow}, {"glowColor", t.glowColor.name(QColor::HexArgb)},
+                                {"weight", t.weight}, {"capitals", t.capitals}, {"motion", enumName(kMotions, t.motion)}, {"accentColor", t.accentColor.name(QColor::HexArgb)}, {"caption", t.caption}};
     }
     if (!c.effects.isEmpty()) {
         QJsonArray list;
@@ -199,6 +203,19 @@ Clip clipFromJson(const QJsonObject& o)
         c.text.background = t["background"].toBool();
         c.text.backgroundColor = QColor::fromString(t["backgroundColor"].toString());
         if (!c.text.backgroundColor.isValid()) c.text.backgroundColor = def.backgroundColor;
+        const auto colour = [&](const char* key, const QColor& fallback) {
+            const auto read = QColor::fromString(t[QLatin1String(key)].toString());
+            return read.isValid() ? read : fallback;
+        };
+        c.text.outline = readNumber(t, "outline", 0, 0, kMaxOutline);
+        c.text.outlineColor = colour("outlineColor", def.outlineColor);
+        c.text.glow = readNumber(t, "glow", 0, 0, 1);
+        c.text.glowColor = colour("glowColor", def.glowColor);
+        c.text.weight = int(readNumber(t, "weight", 0, 0, 900));
+        c.text.capitals = t["capitals"].toBool();
+        c.text.motion = enumValue(kMotions, t["motion"].toString(), TextMotion::None);
+        c.text.accentColor = colour("accentColor", def.accentColor);
+        c.text.caption = t["caption"].toString();
     }
     return c;
 }

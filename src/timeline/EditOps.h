@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Captions.h"
 #include "core/Model.h"
 
 #include <QSet>
@@ -28,6 +29,13 @@ inline constexpr TimeUs kDefaultEffect = 3 * kSecond;
 [[nodiscard]] Clip makeAssetClip(const Project& p, const MediaAsset& a);
 [[nodiscard]] Clip makeTextClip(const Project& p, const TextStyle& style, double posY = 0);
 
+/// Puts captions on one track, over everything else if there is no track with room for all of them. Returns their ids.
+QSet<QString> addCaptions(Project& p, const QList<CaptionLine>& lines, const CaptionStyle& style);
+/// Low in the picture, and higher in an upright one, where apps cover the lower part.
+[[nodiscard]] double captionPosition(const Project& p);
+/// Gives all other captions the look and the place of this one.
+bool matchCaptions(Project& p, const QString& id);
+
 /// Drops the clip on a specific track, in the free space nearest to `start`.
 QString insertClip(Project& p, Clip clip, int trackIndex, TimeUs start);
 /// Picks a sensible track: video goes to the main (lowest) video track at the playhead, or after its last clip when the
@@ -43,7 +51,8 @@ QString insertOnNewTrack(Project& p, Clip clip, TimeUs start);
 bool moveClips(Project& p, const QSet<QString>& ids, TimeUs delta, int trackDelta);
 bool moveClipToNewTrack(Project& p, const QString& id, TimeUs start);
 bool trimClip(Project& p, const QString& id, Edge edge, TimeUs to);
-/// Splits the given clips at `t`, or every unlocked clip under `t` if `ids` is empty.
+/// Splits the given clips at `t`, or every unlocked clip under `t` if `ids` is empty. If the words of a text have their turn
+/// one after another, each half keeps its own.
 bool splitClips(Project& p, const QSet<QString>& ids, TimeUs t);
 bool deleteClips(Project& p, const QSet<QString>& ids, bool ripple);
 /// Returns the ids of the copies.

@@ -69,6 +69,7 @@ const QHash<QByteArray, QByteArray>& glyphs()
         {"fullscreen-exit", R"(<path d="M9 4.500V9H4.500M19.500 9H15V4.500M15 19.500V15h4.500M4.500 15H9v4.500"/>)"},
         {"pop-out", R"(<path d="M11 5.500H6A1.500 1.500 0 0 0 4.500 7v11A1.500 1.500 0 0 0 6 19.500h11a1.500 1.500 0 0 0 1.500-1.500v-5M14.500 4.500h5v5M19 5l-7.500 7.500"/>)"},
         {"film", R"(<rect x="3.500" y="6" width="17" height="12" rx="2"/><path d="m10.300 9.500 4 2.500-4 2.500z"/>)"},
+        {"caption", R"(<rect x="3.500" y="5.500" width="17" height="13" rx="2"/><path d="M7 11h2.500M12.500 11H17M7 14.800h5M15 14.800h2"/>)"},
         {"check", R"(<path d="m5 12.500 4.500 4.500L19 7.500"/>)"},
         {"chevron-down", R"(<path d="m7 10 5 5 5-5"/>)"},
     };
@@ -158,7 +159,7 @@ QToolButton:hover { background: #30333a; }
 QToolButton:pressed { background: #282a30; }
 QToolButton:checked { background: #3b2a23; }
 QToolButton::menu-indicator { image: none; }
-QToolButton#rail { border-radius: 8px; padding: 6px 2px; color: #a3a7b2; font-size: 11px; }
+QToolButton#rail { border-radius: 8px; padding: 1px 2px; color: #a3a7b2; font-size: 11px; }
 QToolButton#rail:checked { background: #2a2320; color: #ff9a72; }
 
 QToolButton#segment { background: #24262b; color: #a3a7b2; padding: 6px 4px; }

@@ -158,7 +158,7 @@ void PreviewSurface::mouseDoubleClickEvent(QMouseEvent*)
 
 void PreviewSurface::dragEnterEvent(QDragEnterEvent* e)
 {
-    if (e->mimeData()->hasFormat(mime::kSticker) || e->mimeData()->hasFormat(mime::kEffect)) e->acceptProposedAction();
+    if (e->mimeData()->hasFormat(mime::kSticker) || e->mimeData()->hasFormat(mime::kEffect) || e->mimeData()->hasFormat(mime::kCaption)) e->acceptProposedAction();
     else e->ignore(); // files are for the window
 }
 
@@ -179,8 +179,14 @@ void PreviewSurface::dropEvent(QDropEvent* e)
     const QPointF at((e->position().x() - pic.left()) / pic.width() - 0.5, (e->position().y() - pic.top()) / pic.height() - 0.5);
     e->acceptProposedAction();
     m_c->engine.pause();
-    m_c->addSticker(QString::fromUtf8(e->mimeData()->data(mime::kSticker)),
-                    Controller::Placement{.start = m_c->playhead(), .automatic = true, .position = QPointF(std::clamp(at.x(), -0.5, 0.5), std::clamp(at.y(), -0.5, 0.5))});
+    const Controller::Placement where{.start = m_c->playhead(), .automatic = true, .position = QPointF(std::clamp(at.x(), -0.5, 0.5), std::clamp(at.y(), -0.5, 0.5))};
+    if (e->mimeData()->hasFormat(mime::kSticker)) {
+        m_c->addSticker(QString::fromUtf8(e->mimeData()->data(mime::kSticker)), where);
+        return;
+    }
+    const int style = e->mimeData()->data(mime::kCaption).toInt();
+    if (const auto* c = clipAt(e->position()); c && isCaption(*c)) m_c->setCaptionStyle({c->id}, style);
+    else m_c->addCaption(style, where);
 }
 
 PreviewPanel::PreviewPanel(Controller* c, QAction* importAction, QWidget* parent) : QFrame(parent), m_c(c)

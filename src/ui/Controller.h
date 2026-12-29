@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Autosave.h"
+#include "core/Captions.h"
 #include "core/EditorSession.h"
 #include "core/LibraryStore.h"
 #include "media/MediaService.h"
@@ -28,6 +29,7 @@ struct TextPreset {
 namespace mime {
 inline const QString kAsset = QStringLiteral("application/x-framewright-asset");           // ids, newline separated
 inline const QString kText = QStringLiteral("application/x-framewright-text");             // preset index
+inline const QString kCaption = QStringLiteral("application/x-framewright-caption");       // index in captionStyles()
 inline const QString kTransition = QStringLiteral("application/x-framewright-transition"); // TransitionType as int
 inline const QString kSound = QStringLiteral("application/x-framewright-sound");           // SoundLibrary id
 inline const QString kEffect = QStringLiteral("application/x-framewright-effect");         // EffectType as int
@@ -94,7 +96,16 @@ public:
 
     [[nodiscard]] static const QList<TextPreset>& textPresets();
     void addTextClip(int preset, const std::optional<Placement>& where = std::nullopt);
-    /// Applies to the selected clips; explains itself if that is not possible.
+
+    /// Gives a style to the selected captions, or to the one at the playhead; if there is none, adds a caption there.
+    void applyCaption(int style);
+    /// Adds one that waits for its words. By default at the playhead.
+    void addCaption(int style, const std::optional<Placement>& where = std::nullopt);
+    void setCaptionStyle(const QSet<QString>& ids, int style);
+    /// Adds many, in the style used last, and selects them all.
+    void addCaptions(const QList<CaptionLine>& lines);
+    void importCaptions(const QString& path);
+
     /// Changes the selected transition, or adds one at a cut picked from the selection and the playhead.
     void applyTransition(TransitionType type);
     /// Adds one at a given time on a track.
@@ -125,6 +136,7 @@ private:
     QHash<QString, QList<Placement>> m_soundPlacements; ///< by sound id
     QHash<QString, QString> m_relinks;      ///< cleaned path -> asset id waiting for it
     QStringList m_importErrors;
+    int m_captionStyle = 0; ///< used last
 };
 
 } // namespace fw
