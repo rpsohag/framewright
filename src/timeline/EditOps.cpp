@@ -242,7 +242,7 @@ TimeUs maxDuration(const Project& p, const Clip& c)
     if (c.type == ClipType::Text) return unlimited;
     const auto* a = p.asset(c.assetId);
     if (!a || a->kind == MediaKind::Image || a->duration <= 0) return unlimited;
-    return floorToFrames(std::max<TimeUs>(0, a->duration - c.sourceIn), p.fps);
+    return floorToFrames(c.played(std::max<TimeUs>(0, a->duration - c.sourceIn)), p.fps);
 }
 
 TrackKind trackKindFor(const MediaAsset& a) { return a.kind == MediaKind::Audio ? TrackKind::Audio : TrackKind::Video; }
@@ -428,7 +428,7 @@ bool trimClip(Project& p, const QString& id, Edge edge, TimeUs to)
         TimeUs lo = ci > 0 ? track.clips[ci - 1].end() : 0;
         if (bounded) {
             // First frame boundary at which the source has material.
-            const TimeUs earliest = c.start - c.sourceIn;
+            const TimeUs earliest = c.start - c.played(c.sourceIn);
             TimeUs aligned = roundToFrame(earliest, p.fps);
             if (aligned < earliest) aligned = frameToTime(frameAt(aligned, p.fps) + 1, p.fps);
             lo = std::max(lo, std::min(aligned, c.start));
@@ -439,7 +439,7 @@ bool trimClip(Project& p, const QString& id, Edge edge, TimeUs to)
         const TimeUs shift = start - c.start;
         c.start = start;
         c.duration -= shift;
-        if (bounded) c.sourceIn = std::max<TimeUs>(0, c.sourceIn + shift);
+        if (bounded) c.sourceIn = std::max<TimeUs>(0, c.sourceIn + Clip::scaled(shift, c.speed));
         for (auto& tr : c.transitions)
             if (tr.offset > 0) tr.offset -= shift; // stays over the same picture; one on the cut follows the cut
         for (auto& e : c.effects)
@@ -475,7 +475,7 @@ bool splitClips(Project& p, const QSet<QString>& ids, TimeUs t)
             right.start = t;
             right.duration = left.end() - t;
             const auto* a = p.asset(left.assetId);
-            if (left.type == ClipType::Media && a && a->kind != MediaKind::Image) right.sourceIn += t - left.start;
+            if (left.type == ClipType::Media && a && a->kind != MediaKind::Image) right.sourceIn = left.sourceTime(t);
             if (const auto words = textWords(left.text.text); left.type == ClipType::Text && followsWords(left.text.motion) && words.size() > 1) {
                 qsizetype first = 1; // of the right half: the one that begins closest to the cut
                 const auto off = [&](qsizetype i) { return std::abs(wordStart(words, i, left.duration) - (t - left.start)); };
@@ -497,6 +497,32 @@ bool splitClips(Project& p, const QSet<QString>& ids, TimeUs t)
         }
     }
     return any;
+}
+
+bool setSpeed(Project& p, const QString& id, double speed)
+{
+    const int ti = p.trackIndexOfClip(id);
+    if (ti < 0 || p.tracks[ti].locked) return false;
+    auto& track = p.tracks[ti];
+    const int ci = indexOf(track, id);
+    auto& c = track.clips[ci];
+    const auto* a = p.asset(c.assetId);
+    speed = std::clamp(speed, kMinSpeed, kMaxSpeed);
+    if (c.type != ClipType::Media || !a || a->kind == MediaKind::Image || c.speed == speed) return false;
+    const double ratio = c.speed / speed;
+    const TimeUs before = c.duration;
+    c.speed = speed;
+    c.duration = std::max(roundToFrame(Clip::scaled(before, ratio), p.fps), roundToFrame(frameDuration(p.fps), p.fps));
+    if (!a->missing) c.duration = std::min(c.duration, std::max(maxDuration(p, c), roundToFrame(frameDuration(p.fps), p.fps)));
+    for (auto& tr : c.transitions)
+        if (tr.offset > 0) tr.offset = tr.offset + tr.duration >= before - kSlack ? std::max<TimeUs>(1, c.duration - tr.duration) : Clip::scaled(tr.offset, ratio); // over the same picture
+    for (auto& e : c.effects)
+        if (e.offset > 0) e.offset = Clip::scaled(e.offset, ratio);
+    clampDependents(c);
+    const TimeUs shift = c.duration - before;
+    for (int i = ci + 1; i < track.clips.size(); ++i) track.clips[i].start += shift;
+    tidy(track, p.fps);
+    return true;
 }
 
 bool deleteClips(Project& p, const QSet<QString>& ids, bool ripple)

@@ -333,6 +333,22 @@ void Controller::restoreLibraryFiles()
     }
 }
 
+bool Controller::hasSpeed(const Clip& c) const
+{
+    const auto* a = session.project().asset(c.assetId);
+    return c.type == ClipType::Media && a && a->kind != MediaKind::Image;
+}
+
+void Controller::setSpeed(double speed)
+{
+    const auto ids = session.selection();
+    session.edit("Clip speed", [&](Project& p) {
+        bool changed = false;
+        for (const auto& id : ids) changed |= ops::setSpeed(p, id, speed);
+        return changed;
+    });
+}
+
 void Controller::normalizeSelection()
 {
     const auto& p = session.project();
@@ -344,7 +360,7 @@ void Controller::normalizeSelection()
         if (!a || a->missing || p.tracks[p.trackIndexOfClip(id)].locked) continue;
         const QByteArray peaks = media.peaks(*a);
         waiting |= peaks.isEmpty();
-        const auto first = c->sourceIn * MediaProbe::kPeaksPerSecond / kSecond, last = (c->sourceIn + c->duration) * MediaProbe::kPeaksPerSecond / kSecond;
+        const auto first = c->sourceIn * MediaProbe::kPeaksPerSecond / kSecond, last = c->sourceTime(c->end()) * MediaProbe::kPeaksPerSecond / kSecond;
         int peak = 0;
         for (auto i = first; i <= last && i < peaks.size(); ++i) peak = std::max<int>(peak, uchar(peaks[i]));
         if (peak > 0) volumes[id] = std::min(kMaxVolume, 0.9 * 255 / (peak + 0.5));

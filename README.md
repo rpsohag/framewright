@@ -48,6 +48,8 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    corners to resize it. **Crop** on the right cuts off its sides, for example black bars. For a
    video or picture in front of a green or blue screen, put it on a track above the new background and tick **Remove a
    background colour** under Green screen. The colour is found automatically; the pipette picks another one.
+   **Speed** makes a clip faster or slower, from 0.1× to 10×, also with a right-click on the timeline. Voices keep their pitch,
+   and the clips after it on the track move along.
 4. Drag a transition to a cut, or click one to add it at the cut nearest the playhead. Transitions sit in their own row
    above the clips. Drag a block to any time over the clips and drag its edges to change its length. It snaps to cuts and
    the playhead; hold Alt to place it freely. Over a cut it blends the two clips, inside a clip it plays as an effect, and
@@ -99,7 +101,7 @@ to restore them on the next start.
 
 ## Limits
 
-- **Not available:** clip speed changes, keyframe animation, animated stickers, echo removal, captions from
+- **Not available:** keyframe animation, animated stickers, echo removal, captions from
   speech, nested sequences, and recording. The program does not show buttons for them.
 - Export is H.264 video with AAC audio in MP4, 8-bit standard dynamic range. HDR footage is converted with a simple tone
   curve that has not been checked against reference footage.

@@ -120,6 +120,7 @@ QJsonObject clipToJson(const Clip& c, const QDir* base)
     if (c.type == ClipType::Media) {
         o["assetId"] = c.assetId;
         o["sourceIn"] = qint64(c.sourceIn);
+        if (c.speed != 1) o["speed"] = c.speed;
         o["adjust"] = QJsonObject{{"brightness", c.brightness}, {"contrast", c.contrast}, {"saturation", c.saturation}};
         if (c.cropLeft > 0 || c.cropTop > 0 || c.cropRight > 0 || c.cropBottom > 0)
             o["crop"] = QJsonObject{{"left", c.cropLeft}, {"top", c.cropTop}, {"right", c.cropRight}, {"bottom", c.cropBottom}};
@@ -178,6 +179,7 @@ Clip clipFromJson(const QJsonObject& o, const QDir* base)
     c.key.range = readNumber(key, "range", c.key.range, 0, 1);
     c.key.softness = readNumber(key, "softness", c.key.softness, 0, 1);
     c.key.spill = readNumber(key, "spill", c.key.spill, 0, 1);
+    c.speed = readNumber(o, "speed", 1, kMinSpeed, kMaxSpeed);
     const auto filter = o["filter"].toObject();
     c.filter = filter["id"].toString();
     if (const QString path = filter["path"].toString(); isFilterFile(path)) {

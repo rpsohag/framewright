@@ -807,6 +807,34 @@ private slots:
         QCOMPARE(Controller::recentFilterFiles(), QStringList{good});
     }
 
+    void clipSpeed()
+    {
+        importAll({media("red.mp4"), media("tone.wav"), media("green.png")});
+        auto& c = m_window->controller();
+        c.addAssetsToTimeline({assetId("red.mp4"), assetId("green.png")});
+        const QString id = project().tracks[0].clips[0].id, still = project().tracks[0].clips[1].id;
+        const TimeUs length = project().clip(id)->duration;
+        c.session.select({id});
+        auto* row = m_window->findChild<SliderRow*>("clipSpeed");
+        QVERIFY(row->isVisible());
+        // Dragging the slider to and fro ends exactly where it began, and is one step for undo.
+        auto* slider = row->findChild<QSlider*>();
+        const int start = slider->value();
+        for (const int to : {start + 7, start + 31, start - 9, start + 60}) slider->setValue(to);
+        QVERIFY(project().clip(id)->speed > 1 && project().clip(id)->duration < length);
+        QCOMPARE(project().clip(still)->start, project().clip(id)->end());
+        slider->setValue(start);
+        QVERIFY(std::abs(project().clip(id)->speed - 1) < 0.06);
+        QVERIFY(std::abs(project().clip(id)->duration - length) < length / 15);
+        emit row->editingFinished();
+        c.setSpeed(2);
+        QCOMPARE(project().clip(id)->duration, length / 2);
+        c.setSpeed(1);
+        QCOMPARE(project().clip(id)->duration, length);
+        c.session.select({still});
+        QVERIFY(!row->isVisible());
+    }
+
     void greenScreen()
     {
         QImage img(640, 360, QImage::Format_RGB32);

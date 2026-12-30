@@ -125,6 +125,10 @@ public:
     void placeTransition(TransitionType type, int trackIndex, TimeUs start);
     void setTransitionType(const QString& id, TransitionType type);
 
+    /// Plays the selected videos and sounds at this speed.
+    void setSpeed(double speed);
+    [[nodiscard]] bool hasSpeed(const Clip& c) const; ///< pictures and texts do not
+
     /// Turns the green screen of the selected clip on or off. The first time it looks for the colour of the screen itself.
     void setKeyOn(bool on);
     /// While picking, a click in the preview chooses the colour that the selected clip loses.

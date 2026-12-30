@@ -107,6 +107,8 @@ struct ChromaKey {
 enum class ClipType { Media, Text };
 
 inline constexpr double kMaxCrop = 0.95; ///< of two opposite sides together
+inline constexpr double kMinSpeed = 0.1;
+inline constexpr double kMaxSpeed = 10;
 inline constexpr double kMaxVolume = 4; ///< +12 dB
 
 struct Clip {
@@ -116,6 +118,7 @@ struct Clip {
     TimeUs start = 0;
     TimeUs duration = 0;
     TimeUs sourceIn = 0;
+    double speed = 1; ///< of videos and sound, kMinSpeed..kMaxSpeed; `duration` is what it lasts at this speed
 
     // Visual. Position is the offset of the clip centre from the canvas centre, as a fraction of the canvas size.
     double posX = 0;
@@ -152,6 +155,11 @@ struct Clip {
     TextStyle text;
 
     [[nodiscard]] TimeUs end() const { return start + duration; }
+    /// The time in the file that is shown at a time on the timeline; not limited to the clip or the file.
+    [[nodiscard]] TimeUs sourceTime(TimeUs t) const { return sourceIn + scaled(t - start, speed); }
+    /// How long a stretch of the file lasts on the timeline.
+    [[nodiscard]] TimeUs played(TimeUs source) const { return scaled(source, 1 / speed); }
+    [[nodiscard]] static TimeUs scaled(TimeUs t, double by) { return by == 1 ? t : TimeUs(std::llround(double(t) * by)); }
     bool operator==(const Clip&) const = default;
 };
 

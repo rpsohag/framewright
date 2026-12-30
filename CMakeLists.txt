@@ -77,6 +77,7 @@ add_library(fw_media STATIC
     src/media/MediaProbe.cpp src/media/MediaProbe.h
     src/media/MediaService.cpp src/media/MediaService.h
     src/media/NoiseReducer.cpp src/media/NoiseReducer.h
+    src/media/TimeStretch.cpp src/media/TimeStretch.h
     src/media/VideoDecoder.cpp src/media/VideoDecoder.h)
 target_link_libraries(fw_media PUBLIC fw_core FFmpeg::FFmpeg)
 

@@ -47,7 +47,7 @@ QString violation(const Project& p)
             if (c.sourceIn < 0) return "negative source";
             if (roundToFrame(c.start, p.fps) != c.start) return "start not on a frame";
             const auto* a = p.asset(c.assetId);
-            if (a && a->kind != MediaKind::Image && c.sourceIn + c.duration > a->duration + frameDuration(p.fps)) return "reads past the source";
+            if (a && a->kind != MediaKind::Image && c.sourceTime(c.end()) > a->duration + TimeUs(double(frameDuration(p.fps)) * std::max(1.0, c.speed))) return "reads past the source";
             last = c.end();
         }
         TimeUs free = 0;
@@ -144,6 +144,40 @@ private slots:
         QVERIFY(ops::trimClip(f.p, b, ops::Edge::Start, 5 * kSecond));
         QCOMPARE(f.p.clip(b)->sourceIn, kSecond);
         QCOMPARE(violation(f.p), QString());
+    }
+
+    void speedKeepsThePictureAndTheCuts()
+    {
+        Fixture f; // the file lasts 10 s
+        const auto a = f.add(kSecond, 4 * kSecond), b = f.add(5 * kSecond, 2 * kSecond), c = f.add(8 * kSecond, kSecond);
+        f.p.clip(a)->sourceIn = 2 * kSecond;
+        QVERIFY(ops::setSpeed(f.p, a, 2));
+        QCOMPARE(f.p.clip(a)->duration, 2 * kSecond);
+        QCOMPARE(f.p.clip(a)->sourceTime(f.p.clip(a)->end()), 6 * kSecond); // the same part as before
+        QCOMPARE(f.p.clip(b)->start, 3 * kSecond); // still touching, and the gap after it is as long as before
+        QCOMPARE(f.p.clip(c)->start, 6 * kSecond);
+        QVERIFY(!ops::setSpeed(f.p, a, 2));
+        QVERIFY(ops::setSpeed(f.p, a, 0.5));
+        QCOMPARE(f.p.clip(a)->duration, 8 * kSecond);
+        QCOMPARE(f.p.clip(b)->start, 9 * kSecond);
+        // Splitting and trimming go by what the file shows.
+        QVERIFY(ops::splitClips(f.p, {a}, 5 * kSecond));
+        const auto right = f.p.tracks[0].clips[1];
+        QCOMPARE(right.sourceIn, 4 * kSecond);
+        QCOMPARE(right.speed, 0.5);
+        QVERIFY(ops::trimClip(f.p, right.id, ops::Edge::Start, 6 * kSecond));
+        QCOMPARE(f.p.clip(right.id)->sourceIn, 4 * kSecond + kSecond / 2);
+        QVERIFY(ops::deleteClips(f.p, {b, c}, false));
+        QVERIFY(ops::trimClip(f.p, right.id, ops::Edge::End, 100 * kSecond));
+        QCOMPARE(f.p.clip(right.id)->duration, 11 * kSecond); // 5.5 s of the file are left
+        QVERIFY(ops::deleteClips(f.p, {a}, false));
+        QVERIFY(ops::trimClip(f.p, right.id, ops::Edge::Start, 0)); // 9 s before it at half speed, but the timeline begins sooner
+        QCOMPARE(f.p.clip(right.id)->start, 0);
+        QCOMPARE(f.p.clip(right.id)->sourceIn, kSecond + kSecond / 2);
+        QCOMPARE(violation(f.p), QString());
+        // Texts have no speed.
+        const auto text = ops::insertOnNewTrack(f.p, ops::makeTextClip(f.p, {}), 0);
+        QVERIFY(!ops::setSpeed(f.p, text, 2));
     }
 
     void splitKeepsContent()
@@ -566,8 +600,9 @@ private slots:
                 if (ids.isEmpty()) break;
                 const QString id = ids[pick(int(ids.size()))], other = ids[pick(int(ids.size()))];
                 const TimeUs t = TimeUs(pick(30'000'000));
-                switch (pick(12)) {
+                switch (pick(13)) {
                 case 0: ops::moveClips(f.p, {id}, t - 15 * kSecond, pick(3) - 1); break;
+                case 12: ops::setSpeed(f.p, id, 0.1 + pick(40) / 10.0); break;
                 case 1: ops::moveClips(f.p, {id, other}, t - 15 * kSecond, pick(3) - 1); break;
                 case 2: ops::trimClip(f.p, id, ops::Edge::Start, t); break;
                 case 3: ops::trimClip(f.p, id, ops::Edge::End, t); break;
@@ -729,6 +764,7 @@ private slots:
         auto* c = f.p.clip(a);
         c->posX = 0.25, c->scale = 1.5, c->volume = 0.4, c->fadeIn = 300000, c->saturation = -0.5;
         c->cropLeft = 0.1, c->cropTop = 0.2, c->cropRight = 0.3, c->cropBottom = 0.4;
+        c->speed = 1.5;
         c->filter = "tealOrange", c->filterAmount = 0.4;
         c->key = {.on = true, .color = QColor(20, 90, 200), .range = 0.3, .softness = 0.5, .spill = 0.1};
         c->balance = -0.25, c->bass = 6, c->voice = -3.5, c->treble = 12, c->denoise = 0.6, c->duck = true;

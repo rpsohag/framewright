@@ -58,6 +58,7 @@ Inspector::Inspector(Controller* c, QWidget* parent) : QFrame(parent), m_c(c)
     buildProject();
     buildText();
     buildTransform();
+    buildSpeed();
     buildCrop();
     buildKey();
     buildEffects();
@@ -305,6 +306,43 @@ void Inspector::buildTransform()
 void Inspector::setScaleTo(bool fill)
 {
     editClip(fill ? "Fill canvas" : "Fit canvas", [&, p = m_c->session.snapshot()](Clip& c) { fitToCanvas(*p, c, fill); });
+}
+
+void Inspector::buildSpeed()
+{
+    auto* l = section("Speed", &m_speedBox);
+    m_speed = new SliderRow("Speed", {kMinSpeed, kMaxSpeed, 0.05, 1, 2, QString::fromUtf8("×")});
+    m_speed->setObjectName("clipSpeed");
+    m_speed->setToolTip("Above 1 is faster, below 1 is slow motion. Voices keep their pitch.");
+    connect(m_speed, &SliderRow::valueEdited, this, [this](double v) {
+        const auto* c = m_c->selectedClip();
+        if (!c) return;
+        // Always from where the slider began, or rounding to frames would add up along the way.
+        if (m_c->session.snapshot() != m_speedLast) m_speedBase = m_c->session.snapshot();
+        m_c->session.edit("Clip speed", [&, id = c->id](Project& p) {
+            Project next = *m_speedBase;
+            if (!ops::setSpeed(next, id, v) && next == p) return false;
+            p = std::move(next);
+            return true;
+        }, "speed" + c->id);
+        m_speedLast = m_c->session.snapshot();
+    });
+    connect(m_speed, &SliderRow::editingFinished, this, [this] {
+        m_c->session.sealMerge();
+        m_speedBase.reset();
+        m_speedLast.reset();
+    });
+    l->addWidget(m_speed);
+    auto* row = new QHBoxLayout;
+    row->setSpacing(4);
+    for (const double s : {0.25, 0.5, 1.0, 1.5, 2.0, 4.0}) {
+        auto* b = new QPushButton(QStringLiteral("%1×").arg(s));
+        b->setMinimumWidth(30);
+        b->setStyleSheet("padding-left: 2px; padding-right: 2px;");
+        connect(b, &QPushButton::clicked, this, [this, s] { m_c->setSpeed(s); });
+        row->addWidget(b, 1);
+    }
+    l->addLayout(row);
 }
 
 void Inspector::buildCrop()
@@ -629,7 +667,7 @@ void Inspector::refresh()
     };
     const Clip* carrier = nullptr;
     if (const auto* tr = p.transition(m_c->session.selectedTransition(), &carrier)) {
-        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_cropBox, m_keyBox, m_adjustBox, m_audioBox, m_effectBox}) w->setVisible(false);
+        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_speedBox, m_cropBox, m_keyBox, m_adjustBox, m_audioBox, m_effectBox}) w->setVisible(false);
         m_transitionBox->setVisible(true);
         m_subtitle->setWordWrap(false);
         setTitle(transitionName(tr->type), QStringLiteral("Transition on %1, at %2").arg(p.trackLabel(p.trackIndexOfClip(carrier->id)), formatTimecode(carrier->start + tr->offset, p.fps)));
@@ -639,7 +677,7 @@ void Inspector::refresh()
     const auto block = p.block(m_c->session.selectedBlock());
     m_effectBox->setVisible(block.effect);
     if (block.effect) {
-        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_cropBox, m_keyBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setVisible(false);
+        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_speedBox, m_cropBox, m_keyBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setVisible(false);
         m_subtitle->setWordWrap(false);
         setTitle(effectInfo(block.effect->type)->name, QStringLiteral("Effect on %1, at %2").arg(p.trackLabel(p.trackIndexOfClip(block.clip->id)), formatTimecode(block.start, p.fps)));
         refreshEffect(block);
@@ -655,6 +693,7 @@ void Inspector::refresh()
     m_cropBox->setVisible(visual && !text);
     m_keyBox->setVisible(visual && !text);
     m_audioBox->setVisible(c && clipHasAudio(p, *c));
+    m_speedBox->setVisible(c && m_c->hasSpeed(*c));
 
     if (count == 0) {
         setTitle(p.name, "Select a clip to edit it");
@@ -678,7 +717,7 @@ void Inspector::refresh()
     const bool locked = p.tracks[ti].locked;
     setTitle(p.clipLabel(*c), QStringLiteral("%1 on %2, %3 s%4").arg(isCaption(*c) ? "Caption" : text ? "Text" : visual ? "Clip" : "Audio", p.trackLabel(ti)).arg(seconds(c->duration), 0, 'f', 2)
                                   .arg(locked ? ", track locked" : ""));
-    for (auto* w : {m_textBox, m_transformBox, m_cropBox, m_keyBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setEnabled(!locked);
+    for (auto* w : {m_textBox, m_transformBox, m_speedBox, m_cropBox, m_keyBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setEnabled(!locked);
 
     if (text) {
         const auto& t = c->text;
@@ -723,6 +762,7 @@ void Inspector::refresh()
     m_brightness->setValue(c->brightness * 100);
     m_contrast->setValue(c->contrast * 100);
     m_saturation->setValue(c->saturation * 100);
+    m_speed->setValue(c->speed);
     m_volume->setValue(c->volume * 100);
     m_fadeIn->setValue(seconds(c->fadeIn));
     m_fadeOut->setValue(seconds(c->fadeOut));

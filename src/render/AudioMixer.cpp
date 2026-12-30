@@ -25,12 +25,16 @@ AudioMixer::Source* AudioMixer::sourceFor(const Project& p, const Clip& c)
 
 void AudioMixer::read(Source& s, const Clip& c, std::int64_t position, int frames, float* out)
 {
-    if (c.denoise <= 0) {
-        s.decoder->read(position, frames, out);
-        return;
-    }
-    if (!s.reducer) s.reducer = std::make_unique<NoiseReducer>(s.path);
-    s.reducer->read(*s.decoder, position, frames, c.denoise, out);
+    const auto source = [&](std::int64_t from, int count, float* to) {
+        if (c.denoise <= 0) {
+            s.decoder->read(from, count, to);
+            return;
+        }
+        if (!s.reducer) s.reducer = std::make_unique<NoiseReducer>(s.path);
+        s.reducer->read(*s.decoder, from, count, c.denoise, to);
+    };
+    if (c.speed == 1) source(position, frames, out);
+    else s.stretch.read(source, c.speed, position, frames, out);
 }
 
 void AudioMixer::mixClip(const Project& p, const Clip& c, std::int64_t start, int frames, float* out, TimeUs from, TimeUs to, Ramp in, Ramp out_)
@@ -42,7 +46,7 @@ void AudioMixer::mixClip(const Project& p, const Clip& c, std::int64_t start, in
     if (!source) return;
     const int n = int(s1 - s0);
     const std::int64_t clipStart = timeToSample(c.start);
-    const std::int64_t position = timeToSample(c.sourceIn) + (s0 - clipStart);
+    const std::int64_t position = timeToSample(c.played(c.sourceIn)) + (s0 - clipStart);
     if (const Equalizer::Settings tone{c.bass, c.voice, c.treble}; tone.flat()) {
         m_scratch.resize(std::size_t(n) * kAudioChannels);
         read(*source, c, position, n, m_scratch.data());
@@ -99,7 +103,7 @@ void AudioMixer::mixTracks(const Project& p, bool ducked, std::int64_t start, in
             const auto spanOf = [](const Clip& k, const Transition& tr) { return Ramp{k.start + tr.offset, k.start + tr.offset + tr.duration}; };
             if (const auto* cut = ops::cutTransition(c)) {
                 in = spanOf(c, *cut);
-                if (ops::previousAdjacent(track, i)) from = std::max(in.start, c.start - c.sourceIn); // no sooner than the file has sound
+                if (ops::previousAdjacent(track, i)) from = std::max(in.start, c.start - c.played(c.sourceIn)); // no sooner than the file has sound
             }
             const auto* next = ops::nextAdjacent(track, i);
             if (const auto* cut = next ? ops::cutTransition(*next) : nullptr) {

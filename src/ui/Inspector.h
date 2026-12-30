@@ -4,6 +4,7 @@
 
 #include <QFrame>
 #include <functional>
+#include <memory>
 
 class QCheckBox;
 class QFontComboBox;
@@ -37,6 +38,7 @@ private:
     void buildProject();
     void buildText();
     void buildTransform();
+    void buildSpeed();
     void buildCrop();
     void buildKey();
     void buildAdjust();
@@ -58,7 +60,7 @@ private:
     Controller* m_c;
     QVBoxLayout* m_body;
     QLabel *m_title, *m_subtitle;
-    QWidget *m_projectBox, *m_textBox, *m_transformBox, *m_cropBox, *m_keyBox, *m_adjustBox, *m_audioBox, *m_transitionBox, *m_effectBox;
+    QWidget *m_projectBox, *m_textBox, *m_transformBox, *m_speedBox, *m_cropBox, *m_keyBox, *m_adjustBox, *m_audioBox, *m_transitionBox, *m_effectBox;
 
     QSpinBox *m_width, *m_height;
     CalmComboBox* m_fps;
@@ -77,6 +79,8 @@ private:
 
     SliderRow *m_scale, *m_x, *m_y, *m_rotation, *m_opacity;
     QPushButton *m_fit, *m_fill;
+    SliderRow* m_speed;
+    std::shared_ptr<const Project> m_speedBase, m_speedLast; ///< before and after what the slider did so far
     SliderRow* m_crop[4]; ///< left, top, right, bottom
     QCheckBox* m_key;
     QWidget* m_keyDetails;

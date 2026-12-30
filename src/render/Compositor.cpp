@@ -277,7 +277,7 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block
         if (c.text.text.trimmed().isEmpty()) return;
         pic = m_sources->text(c.text, canvas, c.scale, text::momentAt(c.text, t - c.start, c.duration));
     } else {
-        pic = m_sources->media(p, c, std::max<TimeUs>(0, c.sourceIn + t - c.start)); // a transition may show it before its start
+        pic = m_sources->media(p, c, std::max<TimeUs>(0, c.sourceTime(t))); // a transition may show it before its start
         if (pic) {
             params.adjust[0] = float(c.brightness);
             params.adjust[1] = float(c.contrast);
@@ -455,7 +455,7 @@ void Compositor::prefetch(const Project& p, TimeUs t)
         {
             const auto* cut = ops::cutTransition(c);
             const TimeUs early = cut ? cut->offset : 0; // shown this much before its start
-            if (c.start + early > t && c.start + early < t + kLookahead) m_sources->prefetch(p, c, std::max<TimeUs>(0, c.sourceIn + early));
+            if (c.start + early > t && c.start + early < t + kLookahead) m_sources->prefetch(p, c, std::max<TimeUs>(0, c.sourceTime(c.start + early)));
         }
     }
 }

@@ -26,6 +26,7 @@ changed. All times are integer **microseconds**.
       "crop": { "left": 0.1, "top": 0, "right": 0, "bottom": 0 },                 // optional; shares of the picture, opposite sides up to 0.95
       "key": { "on": true, "color": "#00b140", "range": 0.4, "softness": 0.8, "spill": 1 }, // optional; the colour that becomes transparent
       "filter": { "id": "tealOrange", "amount": 1 },                               // optional; see below
+      "speed": 2,                                                              // optional, 0.1 to 10; the clip shows `duration` × `speed` of the file
       "adjust": { "brightness": 0, "contrast": 0, "saturation": 0 },             // -1 to 1
       "audio": { "volume": 1, "muted": false, "fadeIn": 0, "fadeOut": 0,          // volume 0 to 4
                  "balance": 0, "bass": 0, "voice": 0, "treble": 0,                // balance -1 to 1; the others -12 to 12 dB

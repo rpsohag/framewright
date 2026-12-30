@@ -599,6 +599,65 @@ private slots:
         QVERIFY(differ(toned, mixAll(p, 1024)) < 5e-4); // and a cut cannot be heard
     }
 
+    void speedChangesTimeAndKeepsThePitch()
+    {
+        // Picture: frame n of the file comes at n / speed.
+        Project v = Project::create();
+        const auto counter = ops::addClipAt(v, ops::makeAssetClip(v, import(v, "counter.mp4")), 0);
+        QList<QImage> frames;
+        for (const int n : {0, 20, 40}) frames.append(render(v, frameToTime(n, v.fps)));
+        QVERIFY(ops::setSpeed(v, counter, 2));
+        for (int i = 0; i < 3; ++i) QVERIFY(difference(render(v, frameToTime(i * 10, v.fps)), frames[i]) < 0.5);
+        QVERIFY(ops::setSpeed(v, counter, 0.5));
+        for (int i = 0; i < 3; ++i) QVERIFY(difference(render(v, frameToTime(i * 40, v.fps)), frames[i]) < 0.5);
+
+        // Sound: beeps of 440 Hz at 1 s and 3 s, with silence between them.
+        std::vector<float> beeps(48000 * 5);
+        for (std::size_t i = 0; i < beeps.size(); ++i) {
+            const double t = double(i) / 48000, k = t - (t < 2.5 ? 1 : 3);
+            if (k >= 0 && k < 0.8) beeps[i] = float(0.4 * std::min({1.0, k * 50, (0.8 - k) * 50}) * std::sin(6.283185307 * 440 * t));
+        }
+        QTemporaryDir dir;
+        writeWav(dir.filePath("beeps.wav"), beeps);
+        auto probe = MediaProbe::probe(dir.filePath("beeps.wav"));
+        QVERIFY2(probe.ok, qPrintable(probe.error));
+        probe.asset.id = newId();
+        for (const double speed : {0.5, 0.8, 1.5, 3.0}) {
+            Project p = Project::create();
+            p.assets.append(probe.asset);
+            const auto id = ops::addClipAt(p, ops::makeAssetClip(p, probe.asset), 0);
+            QVERIFY(ops::setSpeed(p, id, speed));
+            QVERIFY(std::abs(p.duration() - TimeUs(5 * kSecond / speed)) <= frameDuration(p.fps) * 2);
+            const auto total = int(timeToSample(p.duration()));
+            const auto mixAll = [&](int block) {
+                AudioMixer m;
+                std::vector<float> out(std::size_t(total) * 2);
+                for (int at = 0; at < total; at += block) m.mix(p, at, std::min(block, total - at), out.data() + std::size_t(at) * 2);
+                return out;
+            };
+            const auto out = mixAll(1024);
+            const auto level = [&](double from, double to) {
+                double sum = 0;
+                const auto a = std::size_t(from * 48000), b = std::size_t(to * 48000);
+                for (auto i = a; i < b; ++i) sum += out[i * 2] * out[i * 2];
+                return std::sqrt(sum / double(b - a));
+            };
+            for (const double beep : {1.0, 3.0}) {
+                const double from = beep / speed, to = (beep + 0.8) / speed;
+                QVERIFY(level(from + 0.04, to - 0.04) > 0.26 && level(from + 0.04, to - 0.04) < 0.30); // as loud as before
+                QVERIFY(level(from - 0.2, from - 0.04) < 0.002 && level(to + 0.04, to + 0.2) < 0.002);  // and not a moment too long
+                int crossings = 0;
+                for (auto i = std::size_t((from + 0.04) * 48000); i < std::size_t((to - 0.04) * 48000); ++i) crossings += out[i * 2] < 0 && out[i * 2 + 2] >= 0;
+                const double pitch = crossings / (to - from - 0.08);
+                QVERIFY2(std::abs(pitch - 440) < 9, qPrintable(QStringLiteral("%1 Hz at speed %2").arg(pitch).arg(speed)));
+            }
+            const auto other = mixAll(441);
+            float most = 0;
+            for (std::size_t i = 0; i < out.size(); ++i) most = std::max(most, std::abs(out[i] - other[i]));
+            QVERIFY(most < 1e-6);
+        }
+    }
+
     void noiseIsTakenOutAndTheVoiceStays()
     {
         // "Words" of a second with pauses of a second, and hiss all the time.

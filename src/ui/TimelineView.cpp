@@ -363,7 +363,7 @@ void TimelineView::paintClip(QPainter& p, const Clip& c, const QRectF& r, bool l
         for (double x = r.left() + std::floor((visible.left() - r.left()) / tile) * tile; x < visible.right(); x += tile) {
             QImage img = still;
             if (strip && !strip->frames.isEmpty()) {
-                const double src = double(c.sourceIn) + (x + tile / 2 - r.left()) / m_pps * kSecond;
+                const double src = double(c.sourceIn) + (x + tile / 2 - r.left()) / m_pps * kSecond * c.speed;
                 const auto n = strip->frames.size();
                 const auto i = std::clamp<qsizetype>(qsizetype(src / double(a->duration) * double(n)), 0, n - 1);
                 if (!strip->frames[i].isNull()) img = strip->frames[i];
@@ -380,9 +380,9 @@ void TimelineView::paintClip(QPainter& p, const Clip& c, const QRectF& r, bool l
             p.setBrush(c.muted ? theme::kTextFaint : theme::kWave);
             QPainterPath wave;
             for (double x = std::floor(visible.left() / 2) * 2; x < visible.right(); x += 2) {
-                const double t0 = double(c.sourceIn) + (x - r.left()) / m_pps * kSecond;
+                const double t0 = double(c.sourceIn) + (x - r.left()) / m_pps * kSecond * c.speed;
                 const auto i0 = qsizetype(t0 / kSecond * MediaProbe::kPeaksPerSecond);
-                const auto i1 = std::max(i0 + 1, qsizetype((t0 + 2 / m_pps * kSecond) / kSecond * MediaProbe::kPeaksPerSecond));
+                const auto i1 = std::max(i0 + 1, qsizetype((t0 + 2 / m_pps * kSecond * c.speed) / kSecond * MediaProbe::kPeaksPerSecond));
                 int peak = 0;
                 for (auto i = std::max<qsizetype>(0, i0); i < i1 && i < peaks.size(); ++i) peak = std::max<int>(peak, uchar(peaks[i]));
                 const double h = std::max(1.0, std::min(1.0, std::sqrt(peak / 255.0) * std::sqrt(c.volume)) * (waveHeight - 1));
@@ -417,7 +417,7 @@ void TimelineView::paintClip(QPainter& p, const Clip& c, const QRectF& r, bool l
     p.setFont(f);
     p.setPen(QColor(255, 255, 255, 225));
     const double room = r.right() - lx - 6;
-    if (room > 14) p.drawText(QRectF(lx, r.top(), room, kLabel), Qt::AlignVCenter, p.fontMetrics().elidedText(proj.clipLabel(c), Qt::ElideRight, int(room)));
+    if (room > 14) p.drawText(QRectF(lx, r.top(), room, kLabel), Qt::AlignVCenter, p.fontMetrics().elidedText(c.speed == 1 ? proj.clipLabel(c) : QStringLiteral("%1× · %2").arg(c.speed, 0, 'g', 3).arg(proj.clipLabel(c)), Qt::ElideRight, int(room)));
 
     if (locked) p.fillRect(visible, QBrush(QColor(0, 0, 0, 110), Qt::BDiagPattern));
     p.restore();
@@ -950,6 +950,15 @@ void TimelineView::contextMenuEvent(QContextMenuEvent* e)
         menu.addSeparator();
         menu.addAction(A.detachAudio);
         const auto* c = project().clip(h.clip);
+        if (m_c->hasSpeed(*c)) {
+            auto* speeds = menu.addMenu(theme::icon("speed"), "Speed");
+            for (const double s : {0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0, 8.0}) {
+                auto* a = speeds->addAction(s == 1 ? QStringLiteral("Normal") : QStringLiteral("%1×").arg(s), this, [this, s] { m_c->setSpeed(s); });
+                a->setCheckable(true);
+                a->setChecked(c->speed == s);
+            }
+            speeds->setEnabled(!project().tracks[h.track].locked);
+        }
         if (clipHasAudio(project(), *c)) {
             menu.addAction(theme::icon("mute"), c->muted ? "Unmute clip" : "Mute clip", this, [this, id = c->id] {
                 m_c->session.edit("Mute clip", [&](Project& p) { p.clip(id)->muted = !p.clip(id)->muted; return true; });

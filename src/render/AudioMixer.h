@@ -3,6 +3,7 @@
 #include "core/Model.h"
 #include "media/AudioDecoder.h"
 #include "media/NoiseReducer.h"
+#include "media/TimeStretch.h"
 #include "render/Equalizer.h"
 
 #include <QHash>
@@ -25,14 +26,15 @@ private:
         QString path;
         std::unique_ptr<AudioDecoder> decoder;
         std::unique_ptr<NoiseReducer> reducer; ///< made when it is first needed
+        TimeStretch stretch;
         Equalizer equalizer;
-        std::int64_t next = -1; ///< source sample the equalizer has reached
+        std::int64_t next = -1; ///< sample the equalizer has reached
         quint64 lastUsed = 0;
     };
     struct Ramp {
         TimeUs start = 0, end = 0; ///< timeline time; empty for none
     };
-    /// Reads the clip's source, without its noise if that was asked for.
+    /// Reads the clip's source at the speed of the clip, without its noise if that was asked for.
     static void read(Source& s, const Clip& c, std::int64_t position, int frames, float* out);
     /// Null if the clip makes no sound.
     Source* sourceFor(const Project& p, const Clip& c);

@@ -54,6 +54,9 @@ bool trimClip(Project& p, const QString& id, Edge edge, TimeUs to);
 /// Splits the given clips at `t`, or every unlocked clip under `t` if `ids` is empty. If the words of a text have their turn
 /// one after another, each half keeps its own.
 bool splitClips(Project& p, const QSet<QString>& ids, TimeUs t);
+/// Plays a video or sound faster or slower. The same part of the file is shown, so the clip gets shorter or longer, and what
+/// comes after it on the track moves along.
+bool setSpeed(Project& p, const QString& id, double speed);
 bool deleteClips(Project& p, const QSet<QString>& ids, bool ripple);
 /// Returns the ids of the copies.
 QSet<QString> duplicateClips(Project& p, const QSet<QString>& ids);
