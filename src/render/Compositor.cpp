@@ -23,6 +23,8 @@ struct Compositor::Params {
     float color[4] = {0, 0, 0, 1};
     float misc[4] = {0, 1, 0, 0};
     int mode[4] = {0, 0, 0, 0};
+    float key[4] = {0, 0, 0, 0};
+    float keying[4] = {0, 0, 0, 0};
 };
 
 namespace {
@@ -249,6 +251,17 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block
             params.adjust[0] = float(c.brightness);
             params.adjust[1] = float(c.contrast);
             params.adjust[2] = float(c.saturation);
+            if (c.key.on) {
+                const auto& k = c.key.color;
+                const auto [low, high] = std::minmax({k.redF(), k.greenF(), k.blueF()});
+                params.key[0] = k.redF();
+                params.key[1] = k.greenF();
+                params.key[2] = k.blueF();
+                params.key[3] = high - low < 0.12f ? 2.0f : 1.0f; // greys have no colour to go by
+                params.keying[0] = float(c.key.range);
+                params.keying[1] = float(c.key.softness);
+                params.keying[2] = float(c.key.spill);
+            }
         } else {
             offline = true;
             TextStyle notice;

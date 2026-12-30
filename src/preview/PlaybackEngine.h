@@ -2,13 +2,17 @@
 
 #include "core/Model.h"
 
+#include <QColor>
+#include <QImage>
 #include <QObject>
+#include <QPointF>
 #include <QSize>
 #include <QTimer>
 #include <atomic>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 struct HWND__;
@@ -38,6 +42,12 @@ public:
     /// Clip to outline on the canvas; empty for none.
     void setHighlight(const QString& clipId);
 
+    /// Finds a colour in the clip's own picture at the playhead, before any change to its colours: at a place on the canvas
+    /// (0..1 each way), or the colour of the screen behind the subject if none is given. Answers with colorSampled().
+    void sampleColor(const QString& clipId, std::optional<QPointF> at);
+    /// The strong colour that most of the edge of a picture has; invalid if there is none.
+    [[nodiscard]] static QColor screenColor(const QImage& picture);
+
     void play();
     void pause();
     void togglePlay() { m_playing ? pause() : play(); }
@@ -54,6 +64,7 @@ public:
 
 signals:
     void positionChanged(fw::TimeUs t);
+    void colorSampled(const QString& clipId, const QColor& color, bool picked); ///< invalid if none was found
     void playingChanged(bool playing);
     void warning(const QString& message);
     void fatalError(const QString& message);
@@ -76,6 +87,11 @@ private:
     HWND__* m_secondInUse = nullptr; ///< the render thread may still touch it
     std::shared_ptr<const Project> m_project;
     QString m_highlight;
+    struct Sample {
+        QString clipId;
+        std::optional<QPointF> at;
+    };
+    std::optional<Sample> m_sample;
     TimeUs m_seekPos = 0;
     TimeUs m_clockBase = 0;
     std::int64_t m_clockTicks = 0;

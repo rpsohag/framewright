@@ -729,6 +729,7 @@ private slots:
         auto* c = f.p.clip(a);
         c->posX = 0.25, c->scale = 1.5, c->volume = 0.4, c->fadeIn = 300000, c->saturation = -0.5;
         c->cropLeft = 0.1, c->cropTop = 0.2, c->cropRight = 0.3, c->cropBottom = 0.4;
+        c->key = {.on = true, .color = QColor(20, 90, 200), .range = 0.3, .softness = 0.5, .spill = 0.1};
         c->balance = -0.25, c->bass = 6, c->voice = -3.5, c->treble = 12, c->denoise = 0.6, c->duck = true;
         ops::addClipAt(f.p, ops::makeTextClip(f.p, {.text = QString::fromUtf8("Zażółć 日本語 \"quoted\"\nline"), .color = QColor(1, 2, 3, 4), .align = 2}), 0);
         QTemporaryDir dir;

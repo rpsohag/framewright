@@ -45,7 +45,9 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
 2. Double-click media to add it to the end of the timeline, or drag it to the place you want. Dropping it above or below
    all tracks makes a new track.
 3. Drag clips to move them and drag their edges to trim. Drag the picture in the preview to reposition it, and its
-   corners to resize it. **Crop** on the right cuts off its sides, for example black bars.
+   corners to resize it. **Crop** on the right cuts off its sides, for example black bars. For a
+   video or picture in front of a green or blue screen, put it on a track above the new background and tick **Remove a
+   background colour** under Green screen. The colour is found automatically; the pipette picks another one.
 4. Drag a transition to a cut, or click one to add it at the cut nearest the playhead. Transitions sit in their own row
    above the clips. Drag a block to any time over the clips and drag its edges to change its length. It snaps to cuts and
    the playhead; hold Alt to place it freely. Over a cut it blends the two clips, inside a clip it plays as an effect, and

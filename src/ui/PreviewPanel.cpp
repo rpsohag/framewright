@@ -29,6 +29,7 @@ PreviewSurface::PreviewSurface(Controller* c, QWidget* parent) : QWidget(parent)
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMouseTracking(true);
     setAcceptDrops(true);
+    connect(c, &Controller::pickingChanged, this, [this](bool on) { setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor); });
     setMinimumSize(160, 90);
 }
 
@@ -89,6 +90,12 @@ void PreviewSurface::mousePressEvent(QMouseEvent* e)
 {
     if (e->button() != Qt::LeftButton) return;
     m_c->engine.pause();
+    if (m_c->isPicking()) {
+        const QRectF pic = picture();
+        if (pic.contains(e->position())) m_c->pickAt({(e->position().x() - pic.left()) / pic.width(), (e->position().y() - pic.top()) / pic.height()});
+        else m_c->setPicking(false);
+        return;
+    }
     const TimeUs t = m_c->playhead();
     const auto& p = m_c->session.project();
     const Clip* c = m_c->selectedClip();
@@ -113,6 +120,7 @@ void PreviewSurface::mousePressEvent(QMouseEvent* e)
 
 void PreviewSurface::mouseMoveEvent(QMouseEvent* e)
 {
+    if (m_c->isPicking()) return;
     if (m_drag == Drag::None) {
         const auto* c = m_c->selectedClip();
         const bool handle = c && clipHasVideo(m_c->session.project(), *c) && m_c->playhead() >= c->start && m_c->playhead() < c->end() && onHandle(*c, e->position());

@@ -14,6 +14,8 @@ cbuffer Params : register(b0)
     float4 color;     // solid fill
     float4 misc;      // transition progress, aspect ratio, 1/width, 1/height
     int4   mode;      // x: 0 straight BGRA, 1 premultiplied BGRA, 2 YUV; y: 0 SDR, 1 PQ, 2 HLG; z: transition type
+    float4 key;       // colour to make transparent; w: 0 none, 1 a colour, 2 a grey, black or white
+    float4 keying;    // range, softness, spill
 };
 Texture2D tex0 : register(t0);
 Texture2D tex1 : register(t1);
@@ -49,6 +51,31 @@ float3 hdrToSdr(float3 lin)
     return pow(saturate(c * (mapped / m)), 1.0 / 2.2);
 }
 
+float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+float2 chromaOf(float3 c) { return float2((c.b - luma(c)) / 1.8556, (c.r - luma(c)) / 1.5748); }
+
+// How much a pixel looks like the key: 1 exactly, 0 not at all. A mix of the key and something else lies between.
+float4 keyedOut(float4 c)
+{
+    float like;
+    float3 screen = 0;   // the channels that a green or blue screen throws on the rest
+    if (key.w > 1.5) {
+        like = 1 - 2 * length(c.rgb - key.rgb);
+    } else {
+        float2 k = chromaOf(key.rgb), p = chromaOf(c.rgb);
+        float along = dot(p, k) / dot(k, k), across = abs(p.x * k.y - p.y * k.x) / dot(k, k);
+        // Shadows on the screen have less colour; count them as nearly as strong as the lit parts.
+        float bright = max(key.r, max(key.g, key.b)) / max(max(c.r, max(c.g, c.b)), 0.15);
+        like = (along - 0.7 * across) * clamp(sqrt(bright), 0.5, 2);
+        screen = step(max(key.r, max(key.g, key.b)) - 0.02, key.rgb) * float3(0, 1, 1);
+    }
+    float limit = max(1 - keying.x, 0.02);
+    c.a *= saturate((limit - like) / max(limit * keying.y, 0.01));
+    float3 rest = c.rgb * (1 - screen);
+    c.rgb -= screen * max(c.rgb - max(rest.r, max(rest.g, rest.b)), 0) * keying.z;   // skin and yellow have more red than green, so they stay
+    return c;
+}
+
 float4 psLayer(VS i) : SV_Target
 {
     float4 c;
@@ -61,9 +88,11 @@ float4 psLayer(VS i) : SV_Target
         c = tex0.Sample(samp, i.uv);
         if (mode.x == 1 && c.a > 0) c.rgb /= c.a;
     }
-    c.rgb = saturate(c.rgb) + adjust.x * 0.5;
+    c.rgb = saturate(c.rgb);
+    if (key.w > 0) c = keyedOut(c);
+    c.rgb += adjust.x * 0.5;
     c.rgb = (c.rgb - 0.5) * (adjust.y >= 0 ? 1 + adjust.y * 1.5 : 1 + adjust.y * 0.9) + 0.5;
-    c.rgb = lerp(dot(c.rgb, float3(0.2126, 0.7152, 0.0722)).xxx, c.rgb, 1 + adjust.z);
+    c.rgb = lerp(luma(c.rgb).xxx, c.rgb, 1 + adjust.z);
     c.a *= adjust.w;
     return float4(saturate(c.rgb) * c.a, c.a);
 }

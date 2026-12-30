@@ -59,6 +59,7 @@ Inspector::Inspector(Controller* c, QWidget* parent) : QFrame(parent), m_c(c)
     buildText();
     buildTransform();
     buildCrop();
+    buildKey();
     buildEffects();
     buildAudio();
     buildTransition();
@@ -328,6 +329,46 @@ void Inspector::buildCrop()
     l->addWidget(reset);
 }
 
+void Inspector::buildKey()
+{
+    auto* l = section("Green screen", &m_keyBox);
+    m_key = new QCheckBox("Remove a background colour");
+    m_key->setObjectName("keyOn");
+    m_key->setToolTip("Makes one colour transparent, so that what lies on the tracks below shows through");
+    connect(m_key, &QCheckBox::clicked, m_c, &Controller::setKeyOn);
+    l->addWidget(m_key);
+    m_keyDetails = new QWidget;
+    auto* d = new QVBoxLayout(m_keyDetails);
+    d->setContentsMargins(0, 0, 0, 0);
+    d->setSpacing(7);
+    auto* row = new QHBoxLayout;
+    row->setSpacing(4);
+    auto* name = new QLabel("Colour");
+    name->setObjectName("dim");
+    name->setFixedWidth(68);
+    row->addWidget(name);
+    m_keyColor = new ColorButton("Background colour to remove");
+    connect(m_keyColor, &ColorButton::colorPicked, this, [this](const QColor& colour) { editClip("Screen colour", [=](Clip& c) { c.key.color = QColor::fromRgb(colour.rgb()); }); });
+    row->addWidget(m_keyColor);
+    m_keyPick = iconButton("pipette", "Pick the colour with a click in the preview");
+    m_keyPick->setObjectName("keyPick");
+    m_keyPick->setCheckable(true);
+    connect(m_keyPick, &QToolButton::clicked, m_c, &Controller::setPicking);
+    connect(m_c, &Controller::pickingChanged, m_keyPick, &QToolButton::setChecked);
+    row->addWidget(m_keyPick);
+    row->addStretch();
+    d->addLayout(row);
+    m_keyRange = bind(new SliderRow("Range", {0, 100, 1, ChromaKey().range * 100, 0, "%"}), "Screen range", [](Clip& c, double v) { c.key.range = v / 100; });
+    m_keyRange->setObjectName("keyRange");
+    m_keyRange->setToolTip("Raise it if some of the background is left, lower it if parts of the subject disappear");
+    m_keySoftness = bind(new SliderRow("Softness", {0, 100, 1, ChromaKey().softness * 100, 0, "%"}), "Screen softness", [](Clip& c, double v) { c.key.softness = v / 100; });
+    m_keySoftness->setToolTip("Soft edges keep hair and motion blur; hard ones hide leftovers");
+    m_keySpill = bind(new SliderRow("Clean up", {0, 100, 1, ChromaKey().spill * 100, 0, "%"}), "Screen clean-up", [](Clip& c, double v) { c.key.spill = v / 100; });
+    m_keySpill->setToolTip("Takes the light of the screen off skin, hair and edges");
+    for (auto* r : {m_keyRange, m_keySoftness, m_keySpill}) d->addWidget(r);
+    l->addWidget(m_keyDetails);
+}
+
 void Inspector::buildAdjust()
 {
     auto* l = section("Colour", &m_adjustBox);
@@ -543,7 +584,7 @@ void Inspector::refresh()
     };
     const Clip* carrier = nullptr;
     if (const auto* tr = p.transition(m_c->session.selectedTransition(), &carrier)) {
-        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_cropBox, m_adjustBox, m_audioBox, m_effectBox}) w->setVisible(false);
+        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_cropBox, m_keyBox, m_adjustBox, m_audioBox, m_effectBox}) w->setVisible(false);
         m_transitionBox->setVisible(true);
         m_subtitle->setWordWrap(false);
         setTitle(transitionName(tr->type), QStringLiteral("Transition on %1, at %2").arg(p.trackLabel(p.trackIndexOfClip(carrier->id)), formatTimecode(carrier->start + tr->offset, p.fps)));
@@ -553,7 +594,7 @@ void Inspector::refresh()
     const auto block = p.block(m_c->session.selectedBlock());
     m_effectBox->setVisible(block.effect);
     if (block.effect) {
-        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_cropBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setVisible(false);
+        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_cropBox, m_keyBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setVisible(false);
         m_subtitle->setWordWrap(false);
         setTitle(effectInfo(block.effect->type)->name, QStringLiteral("Effect on %1, at %2").arg(p.trackLabel(p.trackIndexOfClip(block.clip->id)), formatTimecode(block.start, p.fps)));
         refreshEffect(block);
@@ -567,6 +608,7 @@ void Inspector::refresh()
     m_transitionBox->setVisible(visual);
     m_adjustBox->setVisible(visual && !text);
     m_cropBox->setVisible(visual && !text);
+    m_keyBox->setVisible(visual && !text);
     m_audioBox->setVisible(c && clipHasAudio(p, *c));
 
     if (count == 0) {
@@ -591,7 +633,7 @@ void Inspector::refresh()
     const bool locked = p.tracks[ti].locked;
     setTitle(p.clipLabel(*c), QStringLiteral("%1 on %2, %3 s%4").arg(isCaption(*c) ? "Caption" : text ? "Text" : visual ? "Clip" : "Audio", p.trackLabel(ti)).arg(seconds(c->duration), 0, 'f', 2)
                                   .arg(locked ? ", track locked" : ""));
-    for (auto* w : {m_textBox, m_transformBox, m_cropBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setEnabled(!locked);
+    for (auto* w : {m_textBox, m_transformBox, m_cropBox, m_keyBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setEnabled(!locked);
 
     if (text) {
         const auto& t = c->text;
@@ -626,6 +668,12 @@ void Inspector::refresh()
     m_rotation->setValue(c->rotation);
     m_opacity->setValue(c->opacity * 100);
     for (const auto& [row, value] : {std::pair{m_crop[0], c->cropLeft}, {m_crop[1], c->cropTop}, {m_crop[2], c->cropRight}, {m_crop[3], c->cropBottom}}) row->setValue(value * 100);
+    m_key->setChecked(c->key.on);
+    m_keyDetails->setVisible(c->key.on);
+    m_keyColor->setColor(c->key.color);
+    m_keyRange->setValue(c->key.range * 100);
+    m_keySoftness->setValue(c->key.softness * 100);
+    m_keySpill->setValue(c->key.spill * 100);
     m_brightness->setValue(c->brightness * 100);
     m_contrast->setValue(c->contrast * 100);
     m_saturation->setValue(c->saturation * 100);

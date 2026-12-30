@@ -742,6 +742,49 @@ private slots:
         QVERIFY(!clip().duck);
     }
 
+    void greenScreen()
+    {
+        QImage img(640, 360, QImage::Format_RGB32);
+        img.fill(QColor(30, 170, 70));
+        for (int y = 120; y < 240; ++y)
+            for (int x = 240; x < 400; ++x) img.setPixel(x, y, qRgb(200, 30, 40));
+        QVERIFY(img.save(m_dir.filePath("screen.png")));
+        auto& c = m_window->controller();
+        importAll({m_dir.filePath("screen.png")});
+        c.addAssetsToTimeline({project().assets[0].id});
+        const QString id = project().tracks[0].clips[0].id;
+        const auto key = [&] { return project().clip(id)->key; };
+        const auto near = [](const QColor& a, const QColor& b) { return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue()) < 12; };
+        c.session.select({id});
+
+        // It finds the colour by itself, in one step for undo.
+        auto* on = m_window->findChild<QCheckBox*>("keyOn");
+        auto* range = m_window->findChild<SliderRow*>("keyRange");
+        QVERIFY(on->isVisible() && !range->isVisible());
+        on->click();
+        QVERIFY(key().on && range->isVisible());
+        QTRY_VERIFY(near(key().color, QColor(30, 170, 70)));
+        session().undo();
+        QCOMPARE(key(), ChromaKey());
+        session().redo();
+        QVERIFY(key().on);
+
+        // Or the user clicks on it.
+        auto* pick = m_window->findChild<QToolButton*>("keyPick");
+        auto* surface = m_window->findChild<PreviewSurface*>();
+        pick->click();
+        QVERIFY(c.isPicking());
+        QTest::mouseClick(surface, Qt::LeftButton, {}, surface->rect().center());
+        QVERIFY(!c.isPicking() && !pick->isChecked());
+        QTRY_VERIFY(near(key().color, QColor(200, 30, 40)));
+        QCOMPARE(session().selection(), QSet<QString>{id}); // the click did nothing else
+        range->findChild<QSlider*>()->setValue(range->findChild<QSlider*>()->maximum());
+        QCOMPARE(key().range, 1.0);
+        pick->click();
+        c.session.select({});
+        QVERIFY(!c.isPicking());
+    }
+
     void transitionsHaveTheirOwnRow()
     {
         auto& c = m_window->controller();

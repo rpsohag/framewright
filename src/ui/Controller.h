@@ -115,6 +115,13 @@ public:
     void placeTransition(TransitionType type, int trackIndex, TimeUs start);
     void setTransitionType(const QString& id, TransitionType type);
 
+    /// Turns the green screen of the selected clip on or off. The first time it looks for the colour of the screen itself.
+    void setKeyOn(bool on);
+    /// While picking, a click in the preview chooses the colour that the selected clip loses.
+    void setPicking(bool on);
+    [[nodiscard]] bool isPicking() const { return m_picking; }
+    void pickAt(QPointF canvasPosition); ///< 0..1 each way
+
     /// The one selected clip, or null.
     [[nodiscard]] const Clip* selectedClip() const;
     [[nodiscard]] TimeUs playhead() const { return engine.position(); }
@@ -123,6 +130,7 @@ public:
 signals:
     void notify(fw::Controller::Level level, const QString& message);
     void editTextRequested();
+    void pickingChanged(bool on);
 
 private:
     void createActions();
@@ -140,6 +148,7 @@ private:
     QHash<QString, QString> m_relinks;      ///< cleaned path -> asset id waiting for it
     QStringList m_importErrors;
     int m_captionStyle = 0; ///< used last
+    bool m_picking = false;
 };
 
 } // namespace fw

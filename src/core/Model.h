@@ -93,6 +93,16 @@ struct TextStyle {
 
 inline constexpr double kMaxOutline = 0.2;
 
+/// Makes one colour of a picture transparent, such as a green screen.
+struct ChromaKey {
+    bool on = false;
+    QColor color = QColor(0, 177, 64);
+    double range = 0.4;    ///< how different from the colour may be and still go, 0..1
+    double softness = 0.8; ///< of the edges, 0..1
+    double spill = 1;         ///< how much of the light that the screen throws on the rest is taken out, 0..1
+    bool operator==(const ChromaKey&) const = default;
+};
+
 enum class ClipType { Media, Text };
 
 inline constexpr double kMaxCrop = 0.95; ///< of two opposite sides together
@@ -117,6 +127,7 @@ struct Clip {
     double cropTop = 0;
     double cropRight = 0;
     double cropBottom = 0;
+    ChromaKey key;
     double brightness = 0; ///< -1..1
     double contrast = 0;   ///< -1..1
     double saturation = 0; ///< -1..1

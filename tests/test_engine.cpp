@@ -395,6 +395,65 @@ private slots:
         QVERIFY(isColour(out.pixel(int(seen.right()) + 3, 180), 0, 0, 0));
     }
 
+    void greenScreenShowsWhatIsBelow()
+    {
+        // A screen, lit on the left and in shadow on the right, with a skin tone, white, black and a blurred edge on it.
+        QTemporaryDir dir;
+        QImage img(640, 360, QImage::Format_RGB32);
+        const auto mixed = [](QRgb a, QRgb b, double k) { return qRgb(int(qRed(a) * (1 - k) + qRed(b) * k), int(qGreen(a) * (1 - k) + qGreen(b) * k), int(qBlue(a) * (1 - k) + qBlue(b) * k)); };
+        const QRgb lit = qRgb(20, 180, 60), shade = qRgb(12, 110, 36), skin = qRgb(205, 155, 130);
+        for (int y = 0; y < 360; ++y)
+            for (int x = 0; x < 640; ++x) img.setPixel(x, y, x < 320 ? lit : shade);
+        {
+            QPainter p(&img);
+            p.fillRect(100, 100, 60, 160, QColor(skin));
+            p.fillRect(200, 100, 60, 160, Qt::white);
+            p.fillRect(400, 100, 60, 160, Qt::black);
+            p.fillRect(500, 100, 60, 160, QColor(mixed(shade, skin, 0.5)));
+            p.fillRect(100, 300, 60, 40, QColor(mixed(skin, lit, 0.12))); // green light on skin
+        }
+        QVERIFY(img.save(dir.filePath("screen.png")));
+        QCOMPARE(PlaybackEngine::screenColor(img).hsvHue() / 10, QColor(lit).hsvHue() / 10);
+        QVERIFY(!PlaybackEngine::screenColor(QImage(media("green.png")).scaled(64, 64).convertToFormat(QImage::Format_Grayscale8).convertToFormat(QImage::Format_RGB32)).isValid());
+
+        auto a = MediaProbe::probe(dir.filePath("screen.png")).asset;
+        a.id = newId();
+        Project p = Project::create();
+        ops::addClipAt(p, ops::makeAssetClip(p, import(p, "red.mp4")), 0);
+        p.assets.append(a);
+        const auto id = ops::insertOnNewTrack(p, ops::makeAssetClip(p, a), 0);
+        const QImage plain = render(p, 0);
+        QVERIFY(isColour(plain.pixel(50, 50), 20, 180, 60));
+        p.clip(id)->key = {.on = true, .color = QColor(lit)};
+        const QImage out = render(p, 0);
+        QVERIFY(isColour(out.pixel(50, 50), 0xE0, 0x20, 0x20)); // the video below
+        QVERIFY(isColour(out.pixel(600, 50), 0xE0, 0x20, 0x20)); // also in the shadow
+        QVERIFY(isColour(out.pixel(130, 180), 205, 155, 130)); // these stay as they are
+        QVERIFY(isColour(out.pixel(230, 180), 255, 255, 255));
+        QVERIFY(isColour(out.pixel(430, 180), 0, 0, 0));
+        const QRgb edge = out.pixel(530, 180); // partly transparent, and not green
+        QVERIFY(edge != plain.pixel(530, 180) && qGreen(edge) <= qRed(edge) + 2);
+        const QRgb cleaned = out.pixel(130, 320), dirty = plain.pixel(130, 320);
+        QVERIFY(qRed(cleaned) >= qRed(dirty) - 8 && qGreen(cleaned) <= qGreen(dirty));
+        // Together with an effect.
+        QVERIFY(!ops::addEffect(p, p.trackIndexOfClip(id), EffectType::CameraWiggle, 0).isEmpty());
+        QVERIFY(ops::setEffectAmount(p, p.clip(id)->effects[0].id, 0));
+        QVERIFY(difference(render(p, 0), out) < 1.5);
+        p.clip(id)->effects.clear();
+        // White has no colour to go by, but can be chosen too.
+        p.clip(id)->key.color = Qt::white;
+        QVERIFY(isColour(render(p, 0).pixel(230, 180), 0xE0, 0x20, 0x20));
+        QVERIFY(isColour(render(p, 0).pixel(130, 180), 205, 155, 130));
+
+        // In a video, where the colours are stored in another way.
+        Project q = Project::create();
+        ops::addClipAt(q, ops::makeAssetClip(q, import(q, "green.png")), 0);
+        const auto red = ops::insertOnNewTrack(q, ops::makeAssetClip(q, import(q, "red.mp4")), 0);
+        const QImage below = [&] { Project only = q; only.tracks.removeAt(0); return render(only, 0); }();
+        q.clip(red)->key = {.on = true, .color = QColor(0xE0, 0x20, 0x20)};
+        QVERIFY(difference(render(q, 0), below) < 0.5);
+    }
+
     void textIsDrawnWhereTheLayoutSays()
     {
         Project p = Project::create();

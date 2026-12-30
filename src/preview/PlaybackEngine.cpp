@@ -133,6 +133,70 @@ void PlaybackEngine::setHighlight(const QString& clipId)
     m_wake.notify_all();
 }
 
+void PlaybackEngine::sampleColor(const QString& clipId, std::optional<QPointF> at)
+{
+    {
+        const std::lock_guard lock(m_mutex);
+        m_sample = Sample{clipId, at};
+    }
+    m_wake.notify_all();
+}
+
+QColor PlaybackEngine::screenColor(const QImage& picture)
+{
+    // The subject may touch the bottom, so only the top and the sides count.
+    struct Sum { double r = 0, g = 0, b = 0; int n = 0; } hues[12];
+    int seen = 0;
+    const int w = picture.width(), h = picture.height(), inset = std::max(1, std::min(w, h) / 40);
+    const auto look = [&](int x, int y) {
+        ++seen;
+        const QColor c = picture.pixelColor(std::clamp(x, 0, w - 1), std::clamp(y, 0, h - 1));
+        if (c.hsvSaturationF() < 0.3f || c.valueF() < 0.15f) return;
+        auto& s = hues[(c.hsvHue() + 15) / 30 % 12];
+        s.r += c.redF(), s.g += c.greenF(), s.b += c.blueF(), ++s.n;
+    };
+    for (int x = 0; x < w; x += 2) look(x, inset);
+    for (int y = 0; y < h * 3 / 4; y += 2) look(inset, y), look(w - 1 - inset, y);
+    const auto& best = *std::max_element(std::begin(hues), std::end(hues), [](const Sum& a, const Sum& b) { return a.n < b.n; });
+    if (best.n * 3 < seen) return {};
+    return QColor::fromRgb(int(std::lround(best.r / best.n * 255)), int(std::lround(best.g / best.n * 255)), int(std::lround(best.b / best.n * 255)));
+}
+
+/// The clip alone, as it is in the file; with its place on the canvas if a point there was given.
+static QColor sampledColor(Compositor& compositor, const Project& project, const QString& clipId, TimeUs t, std::optional<QPointF> at)
+{
+    const auto* original = project.clip(clipId);
+    if (!original) return {};
+    Clip c = *original;
+    c.transitions.clear();
+    c.effects.clear();
+    c.key.on = false;
+    c.opacity = 1;
+    c.brightness = c.contrast = c.saturation = 0;
+    if (!at) {
+        c.cropLeft = c.cropTop = c.cropRight = c.cropBottom = c.posX = c.posY = c.rotation = 0;
+        c.scale = 1;
+    }
+    Project alone = project;
+    alone.tracks = {Track{.id = "sample", .kind = TrackKind::Video, .clips = {c}}};
+    const QSize size = QSize(project.width, project.height).scaled(960, 960, Qt::KeepAspectRatio).expandedTo({8, 8});
+    const auto target = RenderTarget::create(compositor.device().device.Get(), size.width(), size.height());
+    if (!target) return {};
+    compositor.render(alone, std::clamp(t, c.start, c.end() - 1), target);
+    const QImage img = target.toImage(compositor.device().context.Get());
+    if (!at) return PlaybackEngine::screenColor(img.copy(contentRect(alone, c, size).translated(size.width() / 2.0, size.height() / 2.0).toRect().intersected(img.rect())));
+    // A few pixels together, because of noise.
+    int r = 0, g = 0, b = 0, n = 0;
+    const QPoint middle(int(at->x() * size.width()), int(at->y() * size.height()));
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+            if (const QPoint p = middle + QPoint(x, y); img.rect().contains(p)) {
+                const QRgb v = img.pixel(p);
+                r += qRed(v), g += qGreen(v), b += qBlue(v), ++n;
+            }
+    return n ? QColor::fromRgb(r / n, g / n, b / n) : QColor();
+}
+
 TimeUs PlaybackEngine::clockNow() const { return m_clockBase + (m_clockTicks ? ticksToUs(ticks() - m_clockTicks) : 0); }
 
 TimeUs PlaybackEngine::position() const
@@ -325,14 +389,16 @@ bool PlaybackEngine::renderSession()
     for (;;) {
         std::shared_ptr<const Project> project;
         QString highlight;
+        std::optional<Sample> sample;
         QSize size, secondSize;
         HWND secondWindow = nullptr;
         TimeUs t = 0;
         bool playing = false, content = false, present = false;
         {
             std::unique_lock lock(m_mutex);
-            m_wake.wait(lock, [&] { return m_quit || m_playing || m_contentDirty || m_presentDirty; });
+            m_wake.wait(lock, [&] { return m_quit || m_playing || m_contentDirty || m_presentDirty || m_sample; });
             if (m_quit) return false;
+            sample = std::exchange(m_sample, std::nullopt);
             project = m_project;
             highlight = m_highlight;
             size = m_size.expandedTo({8, 8});
@@ -356,6 +422,7 @@ bool PlaybackEngine::renderSession()
         const TimeUs end = project->duration();
         t = std::clamp<TimeUs>(t, 0, std::max<TimeUs>(0, end - frameDuration(project->fps)));
         const auto frame = frameAt(t, project->fps);
+        if (sample) emit colorSampled(sample->clipId, sampledColor(*compositor, *project, sample->clipId, t, sample->at), sample->at.has_value());
         if (!content && !present && frame == shownFrame) {
             if (playing) Sleep(1);
             continue;

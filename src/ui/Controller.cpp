@@ -29,6 +29,18 @@ Controller::Controller(QObject* parent)
         const auto* c = selectedClip();
         engine.setHighlight(c && clipHasVideo(session.project(), *c) ? c->id : QString());
     });
+    connect(&session, &EditorSession::selectionChanged, this, [this] { setPicking(false); });
+    connect(&engine, &PlaybackEngine::colorSampled, this, [this](const QString& id, const QColor& colour, bool picked) {
+        if (!colour.isValid()) return;
+        // What the program found by itself is undone together with turning it on.
+        session.edit(picked ? "Pick screen colour" : "Green screen", [&](Project& p) {
+            auto* c = p.clip(id);
+            if (!c || p.tracks[p.trackIndexOfClip(id)].locked || (!picked && c->key.color != ChromaKey().color)) return false;
+            c->key.color = colour;
+            c->key.on = c->key.on || picked;
+            return true;
+        }, picked ? QString() : "key" + id);
+    });
     connect(&media, &MediaService::imported, this, &Controller::onImported);
     connect(&media, &MediaService::importFailed, this, [this](const QString& path, const QString& message) {
         const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
@@ -547,6 +559,32 @@ QString Controller::writeCaptions(const Project& p, const QString& path)
     if (f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit()) return {};
     qCWarning(lcProject) << "Writing captions failed:" << path << f.errorString();
     return QStringLiteral("The captions could not be written to %1: %2").arg(QDir::toNativeSeparators(path), f.errorString());
+}
+
+void Controller::setKeyOn(bool on)
+{
+    const auto* clip = selectedClip();
+    if (!clip) return;
+    const QString id = clip->id;
+    const bool changed = session.edit("Green screen", [&](Project& p) {
+        if (p.tracks[p.trackIndexOfClip(id)].locked) return false;
+        p.clip(id)->key.on = on;
+        return true;
+    }, "key" + id);
+    if (changed && on && session.project().clip(id)->key.color == ChromaKey().color) engine.sampleColor(id, std::nullopt);
+    if (!on) setPicking(false);
+}
+
+void Controller::setPicking(bool on)
+{
+    if (std::exchange(m_picking, on) != on) emit pickingChanged(on);
+}
+
+void Controller::pickAt(QPointF canvasPosition)
+{
+    const auto* c = selectedClip();
+    if (c) engine.sampleColor(c->id, canvasPosition);
+    setPicking(false);
 }
 
 QStringList Controller::effectTargets() const
