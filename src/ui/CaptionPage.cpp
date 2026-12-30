@@ -30,11 +30,11 @@ CaptionPage::CaptionPage(Controller* c, QWidget* parent) : CategoryPage(parent),
     write->setObjectName("captionWrite");
     write->setToolTip("Write or paste everything that is said, and get a caption for each line");
     connect(write, &QPushButton::clicked, this, &CaptionPage::writeCaptions);
-    auto* import = new QPushButton("Import SRT");
+    auto* import = new QPushButton("Import");
     import->setObjectName("captionImport");
     import->setToolTip("Add the captions from a subtitle file (SRT or VTT), at the times it says");
     connect(import, &QPushButton::clicked, this, &CaptionPage::importFile);
-    auto* save = new QPushButton("Export SRT");
+    auto* save = new QPushButton("Export");
     save->setObjectName("captionExport");
     save->setToolTip(c->actions.exportCaptions->toolTip());
     save->setEnabled(c->actions.exportCaptions->isEnabled());

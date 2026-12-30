@@ -75,8 +75,8 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
 10. Open **Captions** for 27 styles in 6 categories: basic, word by word, bold and social, glow, playful and elegant. Click one
    to add a caption at the playhead and type its words on the right, or drag it to the timeline or the picture. In the
    word-by-word styles the words light up, appear or change one after another, sharing the time of the caption. For many
-   captions at once, **Paste text** makes one for each line you write, and **Import SRT** reads subtitle files (SRT and VTT).
-   **Export SRT** saves them as a subtitle file, for example for YouTube; the export window can do the same next to the video.
+   captions at once, **Paste text** makes one for each line you write, and **Import** reads subtitle files (SRT and VTT).
+   **Export** saves them as a subtitle file, for example for YouTube; the export window can do the same next to the video.
    With captions selected, a click on another style changes them and keeps the words. Outline, glow, animation and colours
    are on the right, and **Apply to all captions** gives the others the same look and place.
 11. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
