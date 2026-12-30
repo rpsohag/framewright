@@ -2,6 +2,7 @@
 
 #include "core/Model.h"
 #include "media/AudioDecoder.h"
+#include "media/NoiseReducer.h"
 #include "render/Equalizer.h"
 
 #include <QHash>
@@ -23,6 +24,7 @@ private:
     struct Source {
         QString path;
         std::unique_ptr<AudioDecoder> decoder;
+        std::unique_ptr<NoiseReducer> reducer; ///< made when it is first needed
         Equalizer equalizer;
         std::int64_t next = -1; ///< source sample the equalizer has reached
         quint64 lastUsed = 0;
@@ -30,6 +32,8 @@ private:
     struct Ramp {
         TimeUs start = 0, end = 0; ///< timeline time; empty for none
     };
+    /// Reads the clip's source, without its noise if that was asked for.
+    static void read(Source& s, const Clip& c, std::int64_t position, int frames, float* out);
     /// Null if the clip makes no sound.
     Source* sourceFor(const Project& p, const Clip& c);
     void mixTracks(const Project& p, bool ducked, std::int64_t start, int frames, float* out);

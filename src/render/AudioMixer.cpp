@@ -16,10 +16,21 @@ AudioMixer::Source* AudioMixer::sourceFor(const Project& p, const Clip& c)
     if (s.path != a->path) {
         s.path = a->path;
         s.decoder = AudioDecoder::open(a->path, nullptr); // failures are logged there; null means silence
+        s.reducer.reset();
         s.next = -1;
     }
     s.lastUsed = m_block;
     return s.decoder ? &s : nullptr;
+}
+
+void AudioMixer::read(Source& s, const Clip& c, std::int64_t position, int frames, float* out)
+{
+    if (c.denoise <= 0) {
+        s.decoder->read(position, frames, out);
+        return;
+    }
+    if (!s.reducer) s.reducer = std::make_unique<NoiseReducer>(s.path);
+    s.reducer->read(*s.decoder, position, frames, c.denoise, out);
 }
 
 void AudioMixer::mixClip(const Project& p, const Clip& c, std::int64_t start, int frames, float* out, TimeUs from, TimeUs to, Ramp in, Ramp out_)
@@ -34,7 +45,7 @@ void AudioMixer::mixClip(const Project& p, const Clip& c, std::int64_t start, in
     const std::int64_t position = timeToSample(c.sourceIn) + (s0 - clipStart);
     if (const Equalizer::Settings tone{c.bass, c.voice, c.treble}; tone.flat()) {
         m_scratch.resize(std::size_t(n) * kAudioChannels);
-        source->decoder->read(position, n, m_scratch.data());
+        read(*source, c, position, n, m_scratch.data());
         source->equalizer.reset();
     } else {
         source->equalizer.set(tone);
@@ -43,12 +54,12 @@ void AudioMixer::mixClip(const Project& p, const Clip& c, std::int64_t start, in
             constexpr int kRunIn = 2048;
             const int lead = int(std::clamp<std::int64_t>(position, 0, kRunIn));
             m_scratch.resize(std::size_t(lead) * kAudioChannels);
-            source->decoder->read(position - lead, lead, m_scratch.data());
+            read(*source, c, position - lead, lead, m_scratch.data());
             source->equalizer.reset();
             source->equalizer.process(m_scratch.data(), lead);
         }
         m_scratch.resize(std::size_t(n) * kAudioChannels);
-        source->decoder->read(position, n, m_scratch.data());
+        read(*source, c, position, n, m_scratch.data());
         source->equalizer.process(m_scratch.data(), n);
     }
     source->next = position + n;
@@ -152,7 +163,7 @@ void AudioMixer::prefetch(const Project& p, std::int64_t start)
             if (c.start <= t || c.start > t + kSecond || c.muted || !clipHasAudio(p, c)) continue;
             const auto it = m_sources.find(c.id);
             const bool fresh = it == m_sources.end();
-            (void)sourceFor(p, c);
+            if (auto* s = sourceFor(p, c); s && c.denoise > 0 && !s->reducer) s->reducer = std::make_unique<NoiseReducer>(s->path);
             if (fresh) return;
         }
     }

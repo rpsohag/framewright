@@ -26,6 +26,7 @@ changed. All times are integer **microseconds**.
       "adjust": { "brightness": 0, "contrast": 0, "saturation": 0 },             // -1 to 1
       "audio": { "volume": 1, "muted": false, "fadeIn": 0, "fadeOut": 0,          // volume 0 to 4
                  "balance": 0, "bass": 0, "voice": 0, "treble": 0,                // balance -1 to 1; the others -12 to 12 dB
+                 "denoise": 0,                                                    // removal of steady noise, 0 to 1
                  "duck": false },                                                 // lowered while other clips have sound
       "effects": [{                                                                 // optional
         "id": "…", "type": "oldTv", "amount": 0.7,                                  // amount 0 to 1

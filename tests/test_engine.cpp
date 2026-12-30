@@ -7,12 +7,14 @@
 #include "timeline/EditOps.h"
 
 #include <QElapsedTimer>
+#include <QFile>
 #include <QGuiApplication>
 #include <QPainter>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWindow>
+#include <random>
 
 #include <windows.h>
 
@@ -34,6 +36,23 @@ static bool isColour(QRgb c, int r, int g, int b, int tol = 8)
     const bool ok = std::abs(qRed(c) - r) <= tol && std::abs(qGreen(c) - g) <= tol && std::abs(qBlue(c) - b) <= tol;
     if (!ok) qWarning("got %d,%d,%d wanted %d,%d,%d", qRed(c), qGreen(c), qBlue(c), r, g, b);
     return ok;
+}
+
+/// 16-bit mono sound at 48 kHz.
+static void writeWav(const QString& path, const std::vector<float>& samples)
+{
+    QByteArray data;
+    const auto put = [&](auto v) { data.append(reinterpret_cast<const char*>(&v), sizeof v); };
+    const auto bytes = quint32(samples.size() * 2);
+    data.append("RIFF");
+    put(quint32(36 + bytes));
+    data.append("WAVEfmt ");
+    put(quint32(16)), put(quint16(1)), put(quint16(1)), put(quint32(48000)), put(quint32(96000)), put(quint16(2)), put(quint16(16));
+    data.append("data");
+    put(bytes);
+    for (const float s : samples) put(qint16(std::lround(std::clamp(s, -1.0f, 1.0f) * 32767)));
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size()) qFatal("Could not write %s", qPrintable(path));
 }
 
 class TestEngine : public QObject {
@@ -420,6 +439,59 @@ private slots:
         QVERIFY(differ(toned, mixAll(p, 441)) < 1e-5); // does not depend on how the sound is cut into blocks
         QVERIFY(ops::splitClips(p, {}, 2 * kSecond));
         QVERIFY(differ(toned, mixAll(p, 1024)) < 5e-4); // and a cut cannot be heard
+    }
+
+    void noiseIsTakenOutAndTheVoiceStays()
+    {
+        // "Words" of a second with pauses of a second, and hiss all the time.
+        std::mt19937 random(7);
+        std::normal_distribution<float> hiss(0, 0.01f);
+        std::vector<float> clean(48000 * 8), noisy;
+        for (std::size_t i = 0; i < clean.size(); ++i) {
+            const double t = double(i) / 48000, loud = int(t) % 2 ? std::min(1.0, 20 * std::min(t - int(t), 1 - t + int(t))) : 0;
+            clean[i] = float(loud * (0.12 * std::sin(6.283185307 * 220 * t) + 0.08 * std::sin(6.283185307 * 1330 * t)));
+        }
+        for (const float s : clean) noisy.push_back(s + hiss(random));
+        QTemporaryDir dir;
+        writeWav(dir.filePath("noisy.wav"), noisy);
+        auto probe = MediaProbe::probe(dir.filePath("noisy.wav"));
+        QVERIFY2(probe.ok, qPrintable(probe.error));
+        probe.asset.id = newId();
+        Project p = Project::create();
+        p.assets.append(probe.asset);
+        const auto id = ops::addClipAt(p, ops::makeAssetClip(p, probe.asset), 0);
+        const auto mixAll = [&](int block) {
+            AudioMixer m;
+            std::vector<float> out(clean.size() * 2);
+            for (int at = 0; at < int(clean.size()); at += block) m.mix(p, at, std::min(block, int(clean.size()) - at), out.data() + std::size_t(at) * 2);
+            return out;
+        };
+        const auto db = [](const std::vector<float>& x, double from, double to, const std::vector<float>* without = nullptr) {
+            double sum = 0;
+            for (auto i = std::size_t(from * 48000); i < std::size_t(to * 48000); ++i) sum += std::pow(double(x[i * 2]) - (without ? (*without)[i] : 0), 2);
+            return 10 * std::log10(sum / ((to - from) * 48000) + 1e-12);
+        };
+        const auto before = mixAll(1024);
+        p.clip(id)->denoise = 0.5;
+        const auto half = mixAll(1024);
+        p.clip(id)->denoise = 1;
+        const auto all = mixAll(1024);
+        for (const double pause : {2.2, 4.2, 6.2}) {
+            QVERIFY(db(half, pause, pause + 0.6) < db(before, pause, pause + 0.6) - 14);
+            QVERIFY(db(all, pause, pause + 0.6) < db(before, pause, pause + 0.6) - 24);
+        }
+        for (const double word : {1.2, 3.2, 5.2}) {
+            QVERIFY(std::abs(db(all, word, word + 0.6) - db(before, word, word + 0.6)) < 0.5); // as loud as before
+            QVERIFY(db(all, word, word + 0.6, &clean) < db(before, word, word + 0.6, &clean) - 6); // closer to the clean one, so not late either
+        }
+        const auto differ = [](const std::vector<float>& a, const std::vector<float>& b) {
+            float d = 0;
+            for (std::size_t i = 0; i < a.size(); ++i) d = std::max(d, std::abs(a[i] - b[i]));
+            return d;
+        };
+        QVERIFY(differ(all, mixAll(441)) < 1e-6);
+        QVERIFY(ops::splitClips(p, {}, 3 * kSecond + kSecond / 2));
+        QVERIFY(differ(all, mixAll(1024)) < 2e-3); // a cut cannot be heard
     }
 
     void duckingMakesRoomForOtherSound()

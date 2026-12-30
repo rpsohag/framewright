@@ -108,7 +108,7 @@ QJsonObject clipToJson(const Clip& c)
         o["sourceIn"] = qint64(c.sourceIn);
         o["adjust"] = QJsonObject{{"brightness", c.brightness}, {"contrast", c.contrast}, {"saturation", c.saturation}};
         o["audio"] = QJsonObject{{"volume", c.volume}, {"muted", c.muted}, {"fadeIn", qint64(c.fadeIn)}, {"fadeOut", qint64(c.fadeOut)},
-                                 {"balance", c.balance}, {"bass", c.bass}, {"voice", c.voice}, {"treble", c.treble}, {"duck", c.duck}};
+                                 {"balance", c.balance}, {"bass", c.bass}, {"voice", c.voice}, {"treble", c.treble}, {"denoise", c.denoise}, {"duck", c.duck}};
     } else {
         const auto& t = c.text;
         o["text"] = QJsonObject{{"content", t.text}, {"family", t.family}, {"size", t.size}, {"color", t.color.name(QColor::HexArgb)},
@@ -161,6 +161,7 @@ Clip clipFromJson(const QJsonObject& o)
     c.bass = readNumber(au, "bass", 0, -12, 12);
     c.voice = readNumber(au, "voice", 0, -12, 12);
     c.treble = readNumber(au, "treble", 0, -12, 12);
+    c.denoise = readNumber(au, "denoise", 0, 0, 1);
     c.duck = au["duck"].toBool();
     for (const auto v : o["effects"].toArray()) {
         const auto eo = v.toObject();

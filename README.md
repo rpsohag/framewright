@@ -53,7 +53,8 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    kinds such as Glitch, Flash, Blur or Spin.
 5. Open **Audio** on the left for music and sound effects. Click one to listen, press + to add it at the playhead, or drag it
    to the timeline. **Import your own audio** takes MP3, WAV, M4A, FLAC and other files.
-6. Select a clip with sound to edit it on the right: volume, fades, balance and equalizer. **Normalize** sets the volume for
+6. Select a clip with sound to edit it on the right: volume, fades, balance and equalizer. **Denoise** takes out steady
+   background noise such as hiss, fans and hum; about 50% is a good start. **Normalize** sets the volume for
    you, and **Lower under other sound** keeps background music out of the way of speech. On the timeline, drag the white
    dots at the ends of a clip to fade its sound in and out.
 7. Open **Stickers** for 93 pictures in 10 categories: emoji, love, arrows and marks, social, words, shop and sale, party,
@@ -92,7 +93,7 @@ to restore them on the next start.
 
 ## Limits
 
-- **Not available:** clip speed changes, keyframe animation, animated stickers, echo and noise removal, captions from
+- **Not available:** clip speed changes, keyframe animation, animated stickers, echo removal, captions from
   speech, subtitle export, nested sequences, and
   recording. The program does not show buttons for them.
 - Export is H.264 video with AAC audio in MP4, 8-bit standard dynamic range. HDR footage is converted with a simple tone

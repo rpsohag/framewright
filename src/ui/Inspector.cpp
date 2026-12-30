@@ -379,7 +379,10 @@ void Inspector::buildAudio()
     m_fadeOut = bind(new SliderRow("Fade out", {0, 10, 0.1, 0, 1, " s"}), "Fade out", [](Clip& c, double v) { c.fadeOut = std::clamp<TimeUs>(micros(v), 0, c.duration - std::min(c.fadeIn, c.duration)); });
     m_balance = bind(new SliderRow("Balance", {-100, 100, 1, 0}), "Balance", [](Clip& c, double v) { c.balance = v / 100; });
     m_balance->setToolTip("Left to right");
-    for (auto* r : {m_volume, m_fadeIn, m_fadeOut, m_balance}) l->addWidget(r);
+    m_denoise = bind(new SliderRow("Denoise", {0, 100, 1, 0, 0, "%"}), "Reduce noise", [](Clip& c, double v) { c.denoise = v / 100; });
+    m_denoise->setObjectName("audioDenoise");
+    m_denoise->setToolTip("Takes out steady background noise such as hiss, fans and hum. Start at about 50%; too much can make voices sound thin.");
+    for (auto* r : {m_volume, m_fadeIn, m_fadeOut, m_balance, m_denoise}) l->addWidget(r);
     m_mute = new QCheckBox("Mute this clip");
     connect(m_mute, &QCheckBox::clicked, this, [this](bool on) { editClip(on ? "Mute clip" : "Unmute clip", [=](Clip& c) { c.muted = on; }); });
     l->addWidget(m_mute);
@@ -406,7 +409,7 @@ void Inspector::buildAudio()
         editClip("Reset audio", [](Clip& c) {
             c.volume = 1;
             c.fadeIn = c.fadeOut = 0;
-            c.balance = c.bass = c.voice = c.treble = 0;
+            c.balance = c.bass = c.voice = c.treble = c.denoise = 0;
             c.muted = c.duck = false;
         });
     });
@@ -613,6 +616,7 @@ void Inspector::refresh()
     m_bass->setValue(c->bass);
     m_voice->setValue(c->voice);
     m_treble->setValue(c->treble);
+    m_denoise->setValue(c->denoise * 100);
     m_mute->setChecked(c->muted);
     m_duck->setChecked(c->duck);
     if (visual) refreshTransition(*c, currentTransition());

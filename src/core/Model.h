@@ -124,6 +124,7 @@ struct Clip {
     double bass = 0;    ///< dB, -12..12, like the next two
     double voice = 0;
     double treble = 0;
+    double denoise = 0; ///< how much steady background noise is taken out, 0..1
     bool duck = false; ///< gets quieter while clips without this flag can be heard
 
     QList<Transition> transitions; ///< sorted; never overlapping others on the track
