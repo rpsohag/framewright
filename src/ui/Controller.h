@@ -64,6 +64,7 @@ public:
     struct {
         QAction *undo, *redo, *cut, *copy, *paste, *duplicate, *selectAll, *deselect;
         QAction *split, *trimLeft, *trimRight, *remove, *rippleDelete, *detachAudio, *normalize, *snap;
+        QAction* exportCaptions;
         QAction *addText, *addVideoTrack, *addAudioTrack;
         QAction *playPause, *previousFrame, *nextFrame, *back, *forward, *toStart, *toEnd;
         QAction *zoomIn, *zoomOut, *zoomFit; ///< connected by the timeline
@@ -105,6 +106,8 @@ public:
     /// Adds many, in the style used last, and selects them all.
     void addCaptions(const QList<CaptionLine>& lines);
     void importCaptions(const QString& path);
+    /// Writes them all to a subtitle file (SRT or VTT, by its name). Returns what went wrong, if anything.
+    static QString writeCaptions(const Project& p, const QString& path);
 
     /// Changes the selected transition, or adds one at a cut picked from the selection and the playhead.
     void applyTransition(TransitionType type);

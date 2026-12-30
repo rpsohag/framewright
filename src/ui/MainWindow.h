@@ -47,6 +47,7 @@ private:
     bool confirmDiscard();
     void importDialog();
     void exportDialog();
+    void exportCaptions();
     void refreshTitle();
     void refreshRecents();
     void openPlayer(bool fullScreen);

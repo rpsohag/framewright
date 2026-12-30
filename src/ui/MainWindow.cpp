@@ -40,6 +40,12 @@ QString lastFolder(const char* key, QStandardPaths::StandardLocation fallback)
     return !dir.isEmpty() && QFileInfo(dir).isDir() ? dir : QStandardPaths::writableLocation(fallback);
 }
 
+QString exportPath(QString name, const char* extension)
+{
+    for (const char ch : {'\\', '/', ':', '*', '?', '"', '<', '>', '|'}) name.replace(QLatin1Char(ch), QLatin1Char('_'));
+    return lastFolder("export/folder", QStandardPaths::MoviesLocation) + '/' + name + QString::fromLatin1(extension);
+}
+
 } // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
@@ -117,6 +123,8 @@ void MainWindow::createMenus()
     file->addSeparator();
     file->addAction(m_import);
     file->addAction(m_export);
+    file->addAction(A.exportCaptions);
+    connect(A.exportCaptions, &QAction::triggered, this, &MainWindow::exportCaptions);
     file->addSeparator();
     file->addAction("Exit", QKeySequence(Qt::ALT | Qt::Key_F4), this, &QWidget::close);
     auto* edit = bar->addMenu("&Edit");
@@ -427,9 +435,16 @@ void MainWindow::exportDialog()
 {
     if (m_c.session.project().isEmpty()) return;
     m_c.engine.pause();
-    QString name = m_c.session.project().name;
-    for (const char ch : {'\\', '/', ':', '*', '?', '"', '<', '>', '|'}) name.replace(QLatin1Char(ch), QLatin1Char('_'));
-    ExportDialog(m_c.session.snapshot(), lastFolder("export/folder", QStandardPaths::MoviesLocation) + '/' + name + ".mp4", this).exec();
+    ExportDialog(m_c.session.snapshot(), exportPath(m_c.session.project().name, ".mp4"), this).exec();
+}
+
+void MainWindow::exportCaptions()
+{
+    const QString f = QFileDialog::getSaveFileName(this, "Export captions", exportPath(m_c.session.project().name, ".srt"), "SubRip (*.srt);;WebVTT (*.vtt)");
+    if (f.isEmpty()) return;
+    QSettings().setValue("export/folder", QFileInfo(f).absolutePath());
+    if (const QString error = Controller::writeCaptions(m_c.session.project(), f); !error.isEmpty()) m_banner->show("error", error.toHtmlEscaped());
+    else m_banner->show("info", QStringLiteral("The captions are in %1.").arg(QDir::toNativeSeparators(f).toHtmlEscaped()), 6000);
 }
 
 void MainWindow::openPlayer(bool fullScreen)

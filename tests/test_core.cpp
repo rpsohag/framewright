@@ -268,6 +268,30 @@ private slots:
         QVERIFY(isSubtitleFile("C:/a.SRT") && isSubtitleFile("b.vtt") && !isSubtitleFile("srt.mp4"));
     }
 
+    void subtitlesAreWritten()
+    {
+        Fixture f;
+        const QList<CaptionLine> lines{{kSecond, 2 * kSecond, "Tom & Ann <3"}, {3 * kSecond, kSecond, QString::fromUtf8("Zażółć\n日本語")}, {3723 * kSecond + 40000, kSecond, "Late"}};
+        ops::addCaptions(f.p, lines, captionStyles().first());
+        const auto all = captionsOf(f.p);
+        QCOMPARE(all.size(), 3);
+        QCOMPARE(all[1].text, lines[1].text);
+        const QByteArray srt = writeSubtitles(lines, "a.srt"), vtt = writeSubtitles(lines, "a.VTT");
+        QVERIFY(srt.startsWith("1\r\n00:00:01,000 --> 00:00:03,000\r\nTom & Ann <3\r\n\r\n2\r\n"));
+        QVERIFY(srt.contains("3\r\n01:02:03,040 --> 01:02:04,040\r\nLate\r\n"));
+        QVERIFY(vtt.startsWith("WEBVTT\n\n1\n00:00:01.000 --> 00:00:03.000\nTom &amp; Ann &lt;3\n"));
+        QCOMPARE(readSubtitles(vtt), lines); // and back
+        QCOMPARE(readSubtitles(srt), lines);
+        // An empty line would end a caption too early, and what is hidden is not in the video either.
+        const auto ti = f.p.trackIndexOfClip(f.p.tracks[0].clips[0].id);
+        f.p.tracks[ti].clips[0].text.text = " one\n\n two \n";
+        QCOMPARE(captionsOf(f.p)[0].text, "one\ntwo");
+        f.p.tracks[ti].clips[1].text.caption.clear(); // a title, not a caption
+        QCOMPARE(captionsOf(f.p).size(), 2);
+        f.p.tracks[ti].hidden = true;
+        QVERIFY(captionsOf(f.p).isEmpty());
+    }
+
     void captionsFromWriting()
     {
         const auto all = captionsFromText("  Hello  and welcome! \n\nToday I will show you something new, and after that we will have a look at the results together.\n", 5 * kSecond);

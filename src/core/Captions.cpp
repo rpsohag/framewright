@@ -135,6 +135,42 @@ bool followsWords(TextMotion motion) { return motion != TextMotion::None && moti
 
 bool isSubtitleFile(const QString& path) { return path.endsWith(".srt", Qt::CaseInsensitive) || path.endsWith(".vtt", Qt::CaseInsensitive); }
 
+QList<CaptionLine> captionsOf(const Project& p)
+{
+    QList<CaptionLine> out;
+    for (const auto& t : p.tracks) {
+        if (t.hidden) continue;
+        for (const auto& c : t.clips) {
+            if (!isCaption(c)) continue;
+            QStringList lines; // an empty one would end the caption in the file
+            for (const auto& line : c.text.text.split('\n'))
+                if (!line.trimmed().isEmpty()) lines.append(line.trimmed());
+            if (!lines.isEmpty()) out.append({c.start, c.duration, lines.join('\n')});
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const CaptionLine& a, const CaptionLine& b) { return a.start < b.start; });
+    return out;
+}
+
+QByteArray writeSubtitles(const QList<CaptionLine>& lines, const QString& path)
+{
+    const bool vtt = path.endsWith(".vtt", Qt::CaseInsensitive);
+    const auto time = [&](TimeUs t) {
+        const auto ms = (t + 500) / 1000;
+        const auto two = [](std::int64_t v) { return QStringLiteral("%1").arg(v, 2, 10, QLatin1Char('0')); };
+        return QStringLiteral("%1:%2:%3%4%5").arg(two(ms / 3600000), two(ms / 60000 % 60), two(ms / 1000 % 60), vtt ? QStringLiteral(".") : QStringLiteral(",")).arg(ms % 1000, 3, 10, QLatin1Char('0'));
+    };
+    QString out = vtt ? QStringLiteral("WEBVTT\n\n") : QString();
+    int number = 0;
+    for (const auto& line : lines) {
+        // Players show an escaped character in SubRip files as it is written.
+        const QString text = vtt ? QString(line.text).replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") : line.text;
+        out += QStringLiteral("%1\n%2 --> %3\n").arg(++number).arg(time(line.start), time(line.start + line.duration)) + text + QStringLiteral("\n\n");
+    }
+    if (!vtt) out.replace('\n', "\r\n"); // what old players expect
+    return out.toUtf8();
+}
+
 QList<CaptionLine> readSubtitles(const QByteArray& file)
 {
     // Mostly UTF-8; old files are in the code page of the computer they were made on.

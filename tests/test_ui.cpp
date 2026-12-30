@@ -922,6 +922,23 @@ private slots:
         QTest::mouseClick(button("Export"), Qt::LeftButton);
         QTRY_VERIFY_WITH_TIMEOUT(button("Play video")->isVisible(), 30000);
         QVERIFY(QFileInfo(m_dir.filePath("dialog.mp4")).size() > 1000);
+        QVERIFY(!d.findChild<QCheckBox*>("exportCaptions")->isChecked()); // there are none
+
+        // Captions can go into a file next to the video.
+        QVERIFY(!m_window->controller().actions.exportCaptions->isEnabled());
+        m_window->controller().addCaptions({{kSecond, kSecond, "Hello"}});
+        QVERIFY(m_window->controller().actions.exportCaptions->isEnabled());
+        ExportDialog with(session().snapshot(), m_dir.filePath("spoken.mp4"));
+        with.show();
+        auto* box = with.findChild<QCheckBox*>("exportCaptions");
+        QVERIFY(box->isVisible());
+        box->setChecked(true);
+        for (auto* b : with.findChildren<QPushButton*>())
+            if (b->text() == "Export") b->click();
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(m_dir.filePath("spoken.srt")), 30000);
+        QFile srt(m_dir.filePath("spoken.srt"));
+        QVERIFY(srt.open(QIODevice::ReadOnly));
+        QCOMPARE(readSubtitles(srt.readAll()), (QList<CaptionLine>{{kSecond, kSecond, "Hello"}}));
     }
 };
 

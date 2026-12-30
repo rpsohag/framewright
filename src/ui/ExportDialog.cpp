@@ -1,7 +1,9 @@
 #include "ui/ExportDialog.h"
 
+#include "ui/Controller.h"
 #include "ui/Theme.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -76,6 +78,14 @@ ExportDialog::ExportDialog(std::shared_ptr<const Project> project, const QString
     m_encoder->addItems({"Automatic (graphics hardware if available)", "Software (slower, works everywhere)"});
     m_encoder->setCurrentIndex(std::clamp(saved.value("export/encoder", 0).toInt(), 0, 1));
     grid->addRow("Encoder", m_encoder);
+    m_captions = new QCheckBox("Also save the captions as a subtitle file (SRT)");
+    m_captions->setObjectName("exportCaptions");
+    m_captions->setToolTip("For sites such as YouTube, where viewers can turn captions on and off. They stay in the picture too.");
+    const bool any = !captionsOf(*m_project).isEmpty();
+    m_captions->setVisible(any);
+    m_captions->setChecked(any && saved.value("export/captions", false).toBool());
+    if (any) grid->addRow("Captions", m_captions);
+    else m_captions->setParent(form);
     fl->addLayout(grid);
     m_estimate = new QLabel;
     m_estimate->setObjectName("dim");
@@ -168,7 +178,9 @@ ExportDialog::ExportDialog(std::shared_ptr<const Project> project, const QString
         if (f > 0.02 && elapsed > 1)
             m_detail->setText(QStringLiteral("About %1 left, %2 frames per second").arg(formatDuration(TimeUs(elapsed / f * (1 - f) * kSecond))).arg(int(fps)));
     });
-    connect(&m_exporter, &Exporter::finished, this, [this](const QString& path, const QStringList& warnings) {
+    connect(&m_exporter, &Exporter::finished, this, [this](const QString& path, QStringList warnings) {
+        if (const QString captions = captionsPath(); !captions.isEmpty())
+            if (const QString error = Controller::writeCaptions(*m_project, captions); !error.isEmpty()) warnings.append(error);
         QString text = QStringLiteral("%1<br><span style='color:#a3a7b2'>%2, exported in %3</span>").arg(QDir::toNativeSeparators(path).toHtmlEscaped(), formatFileSize(QFileInfo(path).size()), formatDuration(TimeUs(m_clock.elapsed()) * 1000));
         if (!warnings.isEmpty()) text += "<br><br><span style='color:#f2c14e'>Check these:</span><br>" + warnings.join("\n").toHtmlEscaped().replace("\n", "<br>");
         showResult(true, "Export finished", text);
@@ -194,6 +206,12 @@ ExportSettings ExportDialog::settings() const
     return s;
 }
 
+QString ExportDialog::captionsPath() const
+{
+    const QFileInfo video(settings().path);
+    return m_captions->isChecked() ? video.absolutePath() + '/' + video.completeBaseName() + ".srt" : QString();
+}
+
 void ExportDialog::updateEstimate()
 {
     const auto s = settings();
@@ -204,13 +222,17 @@ void ExportDialog::updateEstimate()
 void ExportDialog::begin()
 {
     const auto s = settings();
-    if (QFileInfo::exists(s.path)
-        && QMessageBox::question(this, "Replace file?", QStringLiteral("%1 already exists. Replace it?").arg(QFileInfo(s.path).fileName())) != QMessageBox::Yes)
+    QStringList existing;
+    for (const auto& path : {s.path, captionsPath()})
+        if (!path.isEmpty() && QFileInfo::exists(path)) existing.append(QFileInfo(path).fileName());
+    if (!existing.isEmpty()
+        && QMessageBox::question(this, "Replace file?", existing.size() == 1 ? QStringLiteral("%1 already exists. Replace it?").arg(existing[0]) : QStringLiteral("%1 already exist. Replace them?").arg(existing.join(" and "))) != QMessageBox::Yes)
         return;
     QSettings saved;
     saved.setValue("export/quality", m_quality->currentIndex());
     saved.setValue("export/encoder", m_encoder->currentIndex());
     saved.setValue("export/folder", QFileInfo(s.path).absolutePath());
+    if (!captionsOf(*m_project).isEmpty()) saved.setValue("export/captions", m_captions->isChecked());
     m_bar->setValue(0);
     m_percent->setText("Starting…");
     m_detail->setText(" ");

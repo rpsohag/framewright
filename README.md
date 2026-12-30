@@ -71,6 +71,7 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    to add a caption at the playhead and type its words on the right, or drag it to the timeline or the picture. In the
    word-by-word styles the words light up, appear or change one after another, sharing the time of the caption. For many
    captions at once, **Paste text** makes one for each line you write, and **Import SRT** reads subtitle files (SRT and VTT).
+   **Export SRT** saves them as a subtitle file, for example for YouTube; the export window can do the same next to the video.
    With captions selected, a click on another style changes them and keeps the words. Outline, glow, animation and colours
    are on the right, and **Apply to all captions** gives the others the same look and place.
 10. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
@@ -94,8 +95,7 @@ to restore them on the next start.
 ## Limits
 
 - **Not available:** clip speed changes, keyframe animation, animated stickers, echo removal, captions from
-  speech, subtitle export, nested sequences, and
-  recording. The program does not show buttons for them.
+  speech, nested sequences, and recording. The program does not show buttons for them.
 - Export is H.264 video with AAC audio in MP4, 8-bit standard dynamic range. HDR footage is converted with a simple tone
   curve that has not been checked against reference footage.
 - Automatic export tries the encoders of NVIDIA, Intel and AMD graphics cards, then Media Foundation, then software. Only

@@ -9,6 +9,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <cmath>
 
 namespace fw {
@@ -153,6 +154,8 @@ void Controller::createActions()
     A.detachAudio->setShortcuts(QList<QKeySequence>{}); // Ctrl+Shift+S is Save As
     A.detachAudio->setToolTip("Detach audio");
     A.normalize = make("volume", "Normalize volume", {}, [this] { normalizeSelection(); });
+    A.exportCaptions = make("caption", QString::fromUtf8("Export captions…"), {}, [] {});
+    A.exportCaptions->setToolTip("Save all captions as a subtitle file (SRT or VTT), for example for YouTube");
     A.normalize->setToolTip("Set the volume so that the loudest moment is just below the maximum");
     A.snap = make("snap", "Snapping", {QKeySequence(Qt::Key_N)}, [] {});
     A.snap->setCheckable(true);
@@ -197,6 +200,7 @@ void Controller::updateActions()
     if (!session.selectedBlock().isEmpty())
         for (auto* a : {A.remove, A.deselect}) a->setEnabled(true);
     A.paste->setEnabled(!m_clipboard.empty());
+    A.exportCaptions->setEnabled(std::any_of(session.project().tracks.cbegin(), session.project().tracks.cend(), [](const Track& t) { return !t.hidden && std::any_of(t.clips.cbegin(), t.clips.cend(), isCaption); }));
     A.normalize->setEnabled(std::any_of(session.selection().cbegin(), session.selection().cend(), [this](const QString& id) {
         const auto* k = session.project().clip(id);
         return k && clipHasAudio(session.project(), *k);
@@ -534,6 +538,15 @@ void Controller::importCaptions(const QString& path)
     const auto lines = f.size() > kTooLarge ? QList<CaptionLine>{} : readSubtitles(f.readAll());
     if (lines.isEmpty()) emit notify(Level::Error, QStringLiteral("%1 has no captions that can be read. SRT and VTT files work.").arg(name));
     else addCaptions(lines);
+}
+
+QString Controller::writeCaptions(const Project& p, const QString& path)
+{
+    QSaveFile f(path);
+    const QByteArray data = writeSubtitles(captionsOf(p), path);
+    if (f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit()) return {};
+    qCWarning(lcProject) << "Writing captions failed:" << path << f.errorString();
+    return QStringLiteral("The captions could not be written to %1: %2").arg(QDir::toNativeSeparators(path), f.errorString());
 }
 
 QStringList Controller::effectTargets() const

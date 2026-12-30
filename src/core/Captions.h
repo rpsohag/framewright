@@ -44,6 +44,10 @@ struct CaptionLine {
 /// Reads SubRip (.srt) and WebVTT (.vtt) files. The result is in order and without overlaps; empty if there is nothing to read.
 [[nodiscard]] QList<CaptionLine> readSubtitles(const QByteArray& file);
 [[nodiscard]] bool isSubtitleFile(const QString& path);
+/// The captions that can be seen, in the order they appear.
+[[nodiscard]] QList<CaptionLine> captionsOf(const Project& p);
+/// The contents of a WebVTT file if the name ends in .vtt, else of a SubRip file.
+[[nodiscard]] QByteArray writeSubtitles(const QList<CaptionLine>& lines, const QString& path);
 /// Makes captions from written text: one for each line, more for a long line, each as long as it takes to read.
 [[nodiscard]] QList<CaptionLine> captionsFromText(const QString& text, TimeUs start);
 

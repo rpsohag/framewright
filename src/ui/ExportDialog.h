@@ -5,6 +5,7 @@
 #include <QDialog>
 #include <QElapsedTimer>
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -25,6 +26,7 @@ protected:
 
 private:
     [[nodiscard]] ExportSettings settings() const;
+    [[nodiscard]] QString captionsPath() const; ///< next to the video; empty if they are not wanted
     void updateEstimate();
     void begin();
     void showResult(bool ok, const QString& title, const QString& html);
@@ -34,6 +36,7 @@ private:
     QStackedWidget* m_pages;
     QLineEdit* m_path;
     QComboBox *m_resolution, *m_fps, *m_quality, *m_encoder;
+    QCheckBox* m_captions; ///< hidden if there are none
     QLabel* m_estimate;
     QPushButton* m_start;
     QProgressBar* m_bar;

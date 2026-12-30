@@ -34,7 +34,13 @@ CaptionPage::CaptionPage(Controller* c, QWidget* parent) : CategoryPage(parent),
     import->setObjectName("captionImport");
     import->setToolTip("Add the captions from a subtitle file (SRT or VTT), at the times it says");
     connect(import, &QPushButton::clicked, this, &CaptionPage::importFile);
-    for (auto* b : {write, import}) {
+    auto* save = new QPushButton("Export SRT");
+    save->setObjectName("captionExport");
+    save->setToolTip(c->actions.exportCaptions->toolTip());
+    save->setEnabled(c->actions.exportCaptions->isEnabled());
+    connect(save, &QPushButton::clicked, c->actions.exportCaptions, &QAction::trigger);
+    connect(c->actions.exportCaptions, &QAction::enabledChanged, save, &QWidget::setEnabled);
+    for (auto* b : {write, import, save}) {
         b->setStyleSheet("padding: 6px 4px;"); // the panel can be narrow
         row->addWidget(b, 1);
     }
