@@ -58,6 +58,10 @@ Filters: `clear`, `vivid`, `soft`, `bright`, `tealOrange`, `goldenFilm`, `coolFi
 `rose`, `ice`, `sea`, `moonlight`, `matrix`, `neon`, `bleak`, `mono`, `noir`, `silver`, `sepia`. A LUT file has a `path` that
 ends in `.cube`, and a `relativePath` like assets, instead of an `id`. If it is missing, the clip is shown without it.
 
+A clip on a video track may have `keyframes`, sorted by `offset`: `{ "offset", "x", "y", "scale", "rotation", "opacity", "smooth" }`.
+The offset is in microseconds from the start of the clip and may lie outside it. If there are any, they are used instead of
+`transform`, with even movement in between, or gentle starts and stops where `smooth` is true.
+
 Transitions may lie anywhere over the clips of a video track, but not over each other. One that touches a cut is stored
 with the clip after the cut and has an `offset` of 0 or less; it blends the clip before the cut into the clip after it.
 Any other is stored with the clip it lies in. If it reaches the end of a clip that nothing follows, it blends to nothing.

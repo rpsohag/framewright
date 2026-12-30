@@ -312,6 +312,7 @@ bool matchCaptions(Project& p, const QString& id)
             c.scale = from.scale;
             c.rotation = from.rotation;
             c.opacity = from.opacity;
+            c.keyframes = from.keyframes;
             any = true;
         }
     }
@@ -439,6 +440,7 @@ bool trimClip(Project& p, const QString& id, Edge edge, TimeUs to)
         const TimeUs shift = start - c.start;
         c.start = start;
         c.duration -= shift;
+        for (auto& k : c.keyframes) k.offset -= shift; // the picture moves as before; what is cut off comes back if it is trimmed out again
         if (bounded) c.sourceIn = std::max<TimeUs>(0, c.sourceIn + Clip::scaled(shift, c.speed));
         for (auto& tr : c.transitions)
             if (tr.offset > 0) tr.offset -= shift; // stays over the same picture; one on the cut follows the cut
@@ -474,6 +476,7 @@ bool splitClips(Project& p, const QSet<QString>& ids, TimeUs t)
             right.id = newId();
             right.start = t;
             right.duration = left.end() - t;
+            for (auto& k : right.keyframes) k.offset -= t - left.start;
             const auto* a = p.asset(left.assetId);
             if (left.type == ClipType::Media && a && a->kind != MediaKind::Image) right.sourceIn = left.sourceTime(t);
             if (const auto words = textWords(left.text.text); left.type == ClipType::Text && followsWords(left.text.motion) && words.size() > 1) {
@@ -518,6 +521,7 @@ bool setSpeed(Project& p, const QString& id, double speed)
         if (tr.offset > 0) tr.offset = tr.offset + tr.duration >= before - kSlack ? std::max<TimeUs>(1, c.duration - tr.duration) : Clip::scaled(tr.offset, ratio); // over the same picture
     for (auto& e : c.effects)
         if (e.offset > 0) e.offset = Clip::scaled(e.offset, ratio);
+    for (auto& k : c.keyframes) k.offset = Clip::scaled(k.offset, ratio);
     clampDependents(c);
     const TimeUs shift = c.duration - before;
     for (int i = ci + 1; i < track.clips.size(); ++i) track.clips[i].start += shift;
@@ -608,6 +612,7 @@ bool detachAudio(Project& p, const QString& id)
     audio.id = newId();
     audio.transitions.clear();
     audio.effects.clear();
+    audio.keyframes.clear();
     audio.muted = false;
     c->muted = true;
     // insertClip() files clips by asset kind; a detached clip is the one case of a video asset on an audio track.

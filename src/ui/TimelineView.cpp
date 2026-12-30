@@ -1,5 +1,6 @@
 #include "ui/TimelineView.h"
 
+#include "core/Keyframes.h"
 #include "media/MediaProbe.h"
 #include "ui/Theme.h"
 
@@ -153,6 +154,16 @@ QRectF TimelineView::fadeHandle(const QString& id, ops::Edge edge) const
     return {centre - QPointF(kFadeRadius, kFadeRadius), centre + QPointF(kFadeRadius, kFadeRadius)};
 }
 
+QRectF TimelineView::keyframeRect(const QString& id, int index) const
+{
+    const auto* c = project().clip(id);
+    if (!c || index < 0 || index >= c->keyframes.size()) return {};
+    const TimeUs t = roundToFrame(c->start + c->keyframes[index].offset, project().fps);
+    if (t < c->start || t >= c->end()) return {};
+    const QPointF centre(xAt(t), clipRect(id).top() + kLabel + 8);
+    return {centre - QPointF(6, 6), centre + QPointF(6, 6)};
+}
+
 QRectF TimelineView::headerButton(int track, int button) const
 {
     const QRectF t = trackRect(track);
@@ -198,6 +209,12 @@ TimelineView::Hit TimelineView::hitTest(QPointF pos) const
     const QRectF r = clipRect(found->id);
     h.clip = found->id;
     h.part = Part::Body;
+    for (int i = 0; i < found->keyframes.size(); ++i)
+        if (keyframeRect(found->id, i).contains(pos)) {
+            h.keyframe = i;
+            h.part = Part::Keyframe;
+            return h;
+        }
     const double edge = std::min(kEdge, r.width() / 4);
     if (pos.x() <= r.left() + edge) h.part = Part::StartEdge;
     else if (pos.x() >= r.right() - edge) h.part = Part::EndEdge;
@@ -435,6 +452,13 @@ void TimelineView::paintClip(QPainter& p, const Clip& c, const QRectF& r, bool l
         p.setPen(QPen(QColor(255, 255, 255, 110), 1));
         p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
     }
+    for (int i = 0; i < c.keyframes.size(); ++i)
+        if (const QRectF k = keyframeRect(c.id, i); !k.isEmpty()) {
+            const bool here = std::abs(c.start + c.keyframes[i].offset - m_playhead) < frameDuration(proj.fps) / 2;
+            p.setPen(QPen(QColor(0, 0, 0, 170), 1.2));
+            p.setBrush(here ? theme::kAccent : QColor(255, 255, 255, selected ? 255 : 170));
+            p.drawPolygon(QPolygonF({QPointF(k.center().x(), k.top()), QPointF(k.right(), k.center().y()), QPointF(k.center().x(), k.bottom()), QPointF(k.left(), k.center().y())}));
+        }
     if (selected || c.id == m_hover)
         for (const auto edge : {ops::Edge::Start, ops::Edge::End})
             if (const QRectF dot = fadeHandle(c.id, edge); !dot.isEmpty()) {
@@ -576,7 +600,7 @@ void TimelineView::updateCursor(const Hit& h)
 {
     const bool locked = h.track >= 0 && project().tracks[h.track].locked;
     Qt::CursorShape s = Qt::ArrowCursor;
-    if (!locked && (h.part == Part::StartEdge || h.part == Part::EndEdge || h.part == Part::FadeIn || h.part == Part::FadeOut || h.part == Part::BlockStart || h.part == Part::BlockEnd)) s = Qt::SizeHorCursor;
+    if (!locked && (h.part == Part::StartEdge || h.part == Part::EndEdge || h.part == Part::FadeIn || h.part == Part::FadeOut || h.part == Part::Keyframe || h.part == Part::BlockStart || h.part == Part::BlockEnd)) s = Qt::SizeHorCursor;
     else if (h.part == Part::Header && h.button >= 0) s = Qt::PointingHandCursor;
     viewport()->setCursor(s);
 }
@@ -612,7 +636,8 @@ void TimelineView::mousePressEvent(QMouseEvent* e)
     case Part::StartEdge:
     case Part::EndEdge:
     case Part::FadeIn:
-    case Part::FadeOut: {
+    case Part::FadeOut:
+    case Part::Keyframe: {
         auto sel = s.selection();
         if (toggle) {
             if (!sel.remove(m_pressHit.clip)) sel.insert(m_pressHit.clip);
@@ -628,7 +653,13 @@ void TimelineView::mousePressEvent(QMouseEvent* e)
             : m_pressHit.part == Part::EndEdge      ? Drag::TrimEnd
             : m_pressHit.part == Part::FadeIn       ? Drag::FadeIn
             : m_pressHit.part == Part::FadeOut      ? Drag::FadeOut
+            : m_pressHit.part == Part::Keyframe     ? Drag::Keyframe
                                                     : Drag::Press;
+        if (m_drag == Drag::Keyframe) { // show it
+            const auto* c = m_base.clip(m_pressHit.clip);
+            m_c->engine.pause();
+            m_c->engine.seek(c->start + c->keyframes[m_pressHit.keyframe].offset);
+        }
         break;
     }
     case Part::Block:
@@ -735,6 +766,18 @@ void TimelineView::dragTo(QPointF pos, Qt::KeyboardModifiers mods)
         QToolTip::showText(viewport()->mapToGlobal(pos.toPoint() + QPoint(12, 16)), QStringLiteral("%1 %2 s").arg(in ? "Fade in" : "Fade out").arg(double(in ? now->fadeIn : now->fadeOut) / kSecond, 0, 'f', 2), viewport());
         break;
     }
+    case Drag::Keyframe: {
+        const auto* c = m_base.clip(m_pressHit.clip);
+        if (!c || (!s.isPreviewing() && std::abs(pos.x() - m_press.x()) < 3)) return;
+        const TimeUs origin = c->start + c->keyframes[m_pressHit.keyframe].offset;
+        Project next = m_base;
+        moveKeyframe(*next.clip(c->id), m_pressHit.keyframe, origin + timeAt(pos.x()) - m_pressTime, next.fps);
+        s.previewEdit(std::move(next));
+        const auto* now = project().clip(m_pressHit.clip);
+        m_c->engine.seek(now->start + now->keyframes[m_pressHit.keyframe].offset);
+        QToolTip::showText(viewport()->mapToGlobal(pos.toPoint() + QPoint(12, 16)), formatTimecode(m_c->playhead(), project().fps), viewport());
+        break;
+    }
     case Drag::BlockPress:
         if ((pos - m_press).manhattanLength() < 5) return;
         m_drag = Drag::BlockMove;
@@ -815,6 +858,7 @@ void TimelineView::mouseReleaseEvent(QMouseEvent* e)
     if (d == Drag::Move) s.commitPreview("Move");
     else if (d == Drag::TrimStart || d == Drag::TrimEnd) s.commitPreview("Trim");
     else if (d == Drag::FadeIn || d == Drag::FadeOut) s.commitPreview(d == Drag::FadeIn ? "Fade in" : "Fade out");
+    else if (d == Drag::Keyframe) s.commitPreview("Move keyframe");
     else if (d == Drag::BlockMove) s.commitPreview(effect ? "Move effect" : "Move transition");
     else if (d == Drag::BlockTrimStart || d == Drag::BlockTrimEnd) s.commitPreview(effect ? "Effect length" : "Transition length");
     else if (d == Drag::Press && m_collapseSelection) s.select({m_pressHit.clip});
@@ -891,6 +935,8 @@ bool TimelineView::viewportEvent(QEvent* e)
             tip = project().block(h.block).effect ? "Drag to change how long the effect lasts" : "Drag to change the transition length";
         } else if (h.part == Part::FadeIn || h.part == Part::FadeOut) {
             tip = h.part == Part::FadeIn ? "Drag to fade the sound in" : "Drag to fade the sound out";
+        } else if (h.part == Part::Keyframe) {
+            tip = "Keyframe. Click to go to it, drag to move it, right-click to remove it.";
         } else if (const auto b = project().block(h.block)) {
             tip = QStringLiteral("<b>%1</b> (%2 s)<br>Drag it to any time over the clips, or press Delete to remove it").arg(blockName(b)).arg(double(b.duration) / kSecond, 0, 'f', 2);
         } else if (const auto* c = project().clip(h.clip)) {
@@ -944,6 +990,11 @@ void TimelineView::contextMenuEvent(QContextMenuEvent* e)
         menu.addAction(theme::icon("delete"), "Remove effect", A.remove, &QAction::trigger)->setEnabled(!locked);
     } else if (!h.clip.isEmpty()) {
         if (!m_c->session.selection().contains(h.clip)) m_c->session.select({h.clip});
+        if (h.part == Part::Keyframe) {
+            menu.addAction(theme::icon("delete"), "Remove keyframe", this, [this, h] { m_c->session.edit("Remove keyframe", [&](Project& p) { return removeKeyframe(*p.clip(h.clip), h.keyframe); }); })
+                ->setEnabled(!project().tracks[h.track].locked);
+            menu.addSeparator();
+        }
         for (auto* a : {A.split, A.trimLeft, A.trimRight}) menu.addAction(a);
         menu.addSeparator();
         for (auto* a : {A.cut, A.copy, A.paste, A.duplicate}) menu.addAction(a);

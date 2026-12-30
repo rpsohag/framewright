@@ -1,5 +1,6 @@
 #include "ui/Controller.h"
 
+#include "core/Keyframes.h"
 #include "core/Log.h"
 #include "core/ProjectFile.h"
 #include "media/MediaProbe.h"
@@ -174,6 +175,22 @@ void Controller::createActions()
     A.exportCaptions = make("caption", QString::fromUtf8("Export captions…"), {}, [] {});
     A.exportCaptions->setToolTip("Save all captions as a subtitle file (SRT or VTT), for example for YouTube");
     A.normalize->setToolTip("Set the volume so that the loudest moment is just below the maximum");
+    A.keyframe = make("keyframe", "Add or remove keyframe", {QKeySequence(Qt::CTRL | Qt::Key_K)}, [this] { toggleKeyframe(); });
+    const auto toKeyframe = [this](int direction) {
+        const auto* c = selectedClip();
+        if (!c) return;
+        std::optional<TimeUs> best;
+        for (const auto& k : c->keyframes) {
+            const TimeUs t = roundToFrame(c->start + k.offset, session.project().fps);
+            if (t < c->start || t >= c->end() || (t - playhead()) * direction <= 1) continue;
+            if (!best || std::abs(t - playhead()) < std::abs(*best - playhead())) best = t;
+        }
+        if (!best) return;
+        engine.pause();
+        engine.seek(*best);
+    };
+    A.previousKeyframe = make("prev-frame", "Go to previous keyframe", {QKeySequence(Qt::CTRL | Qt::Key_Left)}, [=] { toKeyframe(-1); });
+    A.nextKeyframe = make("next-frame", "Go to next keyframe", {QKeySequence(Qt::CTRL | Qt::Key_Right)}, [=] { toKeyframe(1); });
     A.snap = make("snap", "Snapping", {QKeySequence(Qt::Key_N)}, [] {});
     A.snap->setCheckable(true);
     A.snap->setChecked(true);
@@ -223,6 +240,8 @@ void Controller::updateActions()
         return k && clipHasAudio(session.project(), *k);
     }));
     const auto* c = selectedClip();
+    A.keyframe->setEnabled(c && clipHasVideo(session.project(), *c) && session.project().tracks[session.project().trackIndexOfClip(c->id)].kind == TrackKind::Video);
+    for (auto* a : {A.previousKeyframe, A.nextKeyframe}) a->setEnabled(c && !c->keyframes.isEmpty());
     A.detachAudio->setEnabled(c && clipHasVideo(session.project(), *c) && clipHasAudio(session.project(), *c)
                               && session.project().tracks[session.project().trackIndexOfClip(c->id)].kind == TrackKind::Video);
 }
@@ -594,6 +613,24 @@ void Controller::setKeyOn(bool on)
     }, "key" + id);
     if (changed && on && session.project().clip(id)->key.color == ChromaKey().color) engine.sampleColor(id, std::nullopt);
     if (!on) setPicking(false);
+}
+
+void Controller::toggleKeyframe()
+{
+    const auto* clip = selectedClip();
+    if (!clip) return;
+    const QString id = clip->id;
+    const TimeUs t = playhead();
+    if (t < clip->start || t >= clip->end()) {
+        emit notify(Level::Info, "Move the playhead over the clip to add a keyframe to it.");
+        return;
+    }
+    engine.pause();
+    const int there = keyframeAt(*clip, t, session.project().fps);
+    session.edit(there >= 0 ? "Remove keyframe" : "Add keyframe", [&](Project& p) {
+        if (p.tracks[p.trackIndexOfClip(id)].locked) return false;
+        return there >= 0 ? removeKeyframe(*p.clip(id), there) : addKeyframe(*p.clip(id), t, p.fps);
+    });
 }
 
 void Controller::setPicking(bool on)

@@ -66,6 +66,7 @@ public:
         QAction *undo, *redo, *cut, *copy, *paste, *duplicate, *selectAll, *deselect;
         QAction *split, *trimLeft, *trimRight, *remove, *rippleDelete, *detachAudio, *normalize, *snap;
         QAction* exportCaptions;
+        QAction *keyframe, *previousKeyframe, *nextKeyframe;
         QAction *addText, *addVideoTrack, *addAudioTrack;
         QAction *playPause, *previousFrame, *nextFrame, *back, *forward, *toStart, *toEnd;
         QAction *zoomIn, *zoomOut, *zoomFit; ///< connected by the timeline
@@ -131,6 +132,8 @@ public:
 
     /// Turns the green screen of the selected clip on or off. The first time it looks for the colour of the screen itself.
     void setKeyOn(bool on);
+    /// Adds a keyframe to the selected clip at the playhead, or removes the one that is there.
+    void toggleKeyframe();
     /// While picking, a click in the preview chooses the colour that the selected clip loses.
     void setPicking(bool on);
     [[nodiscard]] bool isPicking() const { return m_picking; }

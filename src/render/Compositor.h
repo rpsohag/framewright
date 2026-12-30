@@ -46,7 +46,7 @@ private:
 
     explicit Compositor(D3DDevice device) : m_d3d(std::move(device)) {}
     bool init(QString* error);
-    void drawClip(const Project& p, const Clip& c, TimeUs t, const Block& effect, const RenderTarget& out);
+    void drawClip(const Project& p, const Clip& clip, TimeUs t, const Block& effect, const RenderTarget& out);
     void drawQuad(ID3D11RenderTargetView* rtv, int w, int h, const Vertex (&v)[4], const Params& params, ID3D11PixelShader* ps,
                   ID3D11ShaderResourceView* t0, ID3D11ShaderResourceView* t1, bool blend, ID3D11ShaderResourceView* table = nullptr);
     void blendTransition(TransitionType type, double progress, ID3D11ShaderResourceView* from, ID3D11ShaderResourceView* to, const RenderTarget& out);

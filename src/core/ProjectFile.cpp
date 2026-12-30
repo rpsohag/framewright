@@ -137,6 +137,12 @@ QJsonObject clipToJson(const Clip& c, const QDir* base)
                                 {"outline", t.outline}, {"outlineColor", t.outlineColor.name(QColor::HexArgb)}, {"glow", t.glow}, {"glowColor", t.glowColor.name(QColor::HexArgb)},
                                 {"weight", t.weight}, {"capitals", t.capitals}, {"motion", enumName(kMotions, t.motion)}, {"accentColor", t.accentColor.name(QColor::HexArgb)}, {"caption", t.caption}};
     }
+    if (!c.keyframes.isEmpty()) {
+        QJsonArray list;
+        for (const auto& k : c.keyframes)
+            list.append(QJsonObject{{"offset", qint64(k.offset)}, {"x", k.posX}, {"y", k.posY}, {"scale", k.scale}, {"rotation", k.rotation}, {"opacity", k.opacity}, {"smooth", k.smooth}});
+        o["keyframes"] = list;
+    }
     if (!c.effects.isEmpty()) {
         QJsonArray list;
         for (const auto& e : c.effects)
@@ -168,6 +174,13 @@ Clip clipFromJson(const QJsonObject& o, const QDir* base)
     c.scale = readNumber(tr, "scale", 1, 0.01, 20);
     c.rotation = readNumber(tr, "rotation", 0, -360, 360);
     c.opacity = readNumber(tr, "opacity", 1, 0, 1);
+    for (const auto v : o["keyframes"].toArray()) {
+        const auto k = v.toObject();
+        c.keyframes.append({.offset = k["offset"].toInteger(), .posX = readNumber(k, "x", 0, -5, 5), .posY = readNumber(k, "y", 0, -5, 5), .scale = readNumber(k, "scale", 1, 0.01, 20),
+                            .rotation = readNumber(k, "rotation", 0, -360, 360), .opacity = readNumber(k, "opacity", 1, 0, 1), .smooth = k["smooth"].toBool(true)});
+    }
+    std::sort(c.keyframes.begin(), c.keyframes.end(), [](const Keyframe& a, const Keyframe& b) { return a.offset < b.offset; });
+    c.keyframes.erase(std::unique(c.keyframes.begin(), c.keyframes.end(), [](const Keyframe& a, const Keyframe& b) { return a.offset == b.offset; }), c.keyframes.end());
     const auto crop = o["crop"].toObject();
     c.cropLeft = readNumber(crop, "left", 0, 0, kMaxCrop);
     c.cropTop = readNumber(crop, "top", 0, 0, kMaxCrop);

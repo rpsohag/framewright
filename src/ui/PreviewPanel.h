@@ -44,7 +44,8 @@ private:
     bool m_attached = false;
     Drag m_drag = Drag::None;
     QPointF m_press;
-    Clip m_original;
+    Clip m_original; ///< as it looked at m_time
+    TimeUs m_time = 0;
     Project m_base;
     bool m_moved = false;
 };

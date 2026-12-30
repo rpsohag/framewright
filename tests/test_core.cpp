@@ -1,6 +1,7 @@
 #include "core/Autosave.h"
 #include "core/EditorSession.h"
 #include "core/LibraryStore.h"
+#include "core/Keyframes.h"
 #include "core/ProjectFile.h"
 #include "timeline/EditOps.h"
 
@@ -178,6 +179,64 @@ private slots:
         // Texts have no speed.
         const auto text = ops::insertOnNewTrack(f.p, ops::makeTextClip(f.p, {}), 0);
         QVERIFY(!ops::setSpeed(f.p, text, 2));
+    }
+
+    void keyframes()
+    {
+        Fixture f;
+        const auto id = f.add(kSecond, 4 * kSecond);
+        const auto clip = [&]() -> Clip& { return *f.p.clip(id); };
+        const Rational fps = f.p.fps;
+        clip().posX = 0.25;
+        QCOMPARE(posedAt(clip(), 0), clip()); // nothing moves without keyframes
+        Clip pose = clip();
+        pose.posX = 0.5;
+        setPoseAt(clip(), pose, 2 * kSecond, fps);
+        QVERIFY(clip().keyframes.isEmpty() && clip().posX == 0.5);
+
+        QVERIFY(!addKeyframe(clip(), 0, fps) && !addKeyframe(clip(), 5 * kSecond, fps)); // outside
+        QVERIFY(addKeyframe(clip(), 2 * kSecond, fps));
+        QVERIFY(!addKeyframe(clip(), 2 * kSecond + 3, fps)); // the same frame
+        pose = posedAt(clip(), 4 * kSecond);
+        pose.posX = -0.5;
+        pose.scale = 3;
+        setPoseAt(clip(), pose, 4 * kSecond, fps); // makes one by itself
+        QCOMPARE(clip().keyframes.size(), 2);
+        QCOMPARE(posedAt(clip(), kSecond).posX, 0.5);
+        QCOMPARE(posedAt(clip(), 3 * kSecond).posX, 0.0);
+        QCOMPARE(posedAt(clip(), 3 * kSecond).scale, 2.0);
+        QCOMPARE(posedAt(clip(), 9 * kSecond).posX, -0.5);
+        QCOMPARE(largestScale(clip()), 3.0);
+        QVERIFY(posedAt(clip(), 2 * kSecond + kSecond / 2).posX > 0.3); // gently away
+        for (auto& k : clip().keyframes) k.smooth = false;
+        QCOMPARE(posedAt(clip(), 2 * kSecond + kSecond / 2).posX, 0.25);
+
+        // Cutting does not change what is seen.
+        QList<Clip> before;
+        for (int i = 0; i < 8; ++i) before.append(posedAt(clip(), kSecond + i * kSecond / 2));
+        QVERIFY(ops::splitClips(f.p, {}, 3 * kSecond));
+        QVERIFY(ops::trimClip(f.p, id, ops::Edge::Start, kSecond + kSecond / 2));
+        for (int i = 1; i < 8; ++i) {
+            const TimeUs t = kSecond + i * kSecond / 2;
+            const auto& c = f.p.tracks[0].clips[t < 3 * kSecond ? 0 : 1];
+            QCOMPARE(posedAt(c, t).posX, before[i].posX);
+            QCOMPARE(posedAt(c, t).scale, before[i].scale);
+        }
+        const QString right = f.p.tracks[0].clips[1].id;
+        QVERIFY(ops::setSpeed(f.p, right, 2));
+        QCOMPARE(posedAt(*f.p.clip(right), 3 * kSecond + kSecond / 4).posX, before[5].posX);
+
+        // Moving stops at the neighbours and the ends.
+        QVERIFY(ops::deleteClips(f.p, {right}, false));
+        auto& c = clip();
+        c.keyframes = {{.offset = 0}, {.offset = kSecond / 2}, {.offset = kSecond}};
+        QVERIFY(moveKeyframe(c, 1, 100 * kSecond, fps));
+        QCOMPARE(keyframeAt(c, c.start + kSecond - frameDuration(fps), fps), 1);
+        QVERIFY(moveKeyframe(c, 2, 100 * kSecond, fps));
+        QVERIFY(c.start + c.keyframes[2].offset < c.end());
+        c.keyframes[2].rotation = 45;
+        QVERIFY(removeKeyframe(c, 0) && removeKeyframe(c, 0) && removeKeyframe(c, 0) && !removeKeyframe(c, 0));
+        QCOMPARE(c.rotation, 45.0); // stays as it was at the last one
     }
 
     void splitKeepsContent()
@@ -765,6 +824,7 @@ private slots:
         c->posX = 0.25, c->scale = 1.5, c->volume = 0.4, c->fadeIn = 300000, c->saturation = -0.5;
         c->cropLeft = 0.1, c->cropTop = 0.2, c->cropRight = 0.3, c->cropBottom = 0.4;
         c->speed = 1.5;
+        c->keyframes = {{.offset = -40000, .posX = 0.1, .smooth = false}, {.offset = 900000, .posY = -0.2, .scale = 2, .rotation = 30, .opacity = 0.5}};
         c->filter = "tealOrange", c->filterAmount = 0.4;
         c->key = {.on = true, .color = QColor(20, 90, 200), .range = 0.3, .softness = 0.5, .spill = 0.1};
         c->balance = -0.25, c->bass = 6, c->voice = -3.5, c->treble = 12, c->denoise = 0.6, c->duck = true;

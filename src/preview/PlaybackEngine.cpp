@@ -1,5 +1,6 @@
 #include "preview/PlaybackEngine.h"
 
+#include "core/Keyframes.h"
 #include "core/Log.h"
 #include "preview/AudioOutput.h"
 #include "render/AudioMixer.h"
@@ -167,7 +168,7 @@ static QColor sampledColor(Compositor& compositor, const Project& project, const
 {
     const auto* original = project.clip(clipId);
     if (!original) return {};
-    Clip c = *original;
+    Clip c = posedAt(*original, std::clamp(t, original->start, original->end() - 1));
     c.transitions.clear();
     c.effects.clear();
     c.key.on = false;
@@ -445,7 +446,7 @@ bool PlaybackEngine::renderSession()
         const QRectF picture = pictureRect(size, *project);
         compositor->blit(canvas, main.backBuffer.Get(), size.width(), size.height(), picture, kSurround);
         if (const auto* c = playing || highlight.isEmpty() ? nullptr : project->clip(highlight); c && t >= c->start && t < c->end()) {
-            const QPolygonF quad = clipQuad(*project, *c, picture.size());
+            const QPolygonF quad = clipQuad(*project, posedAt(*c, frameToTime(frame, project->fps)), picture.size());
             compositor->drawOutline(main.backBuffer.Get(), size.width(), size.height(), quad.translated(picture.topLeft()), kHighlightColor,
                                     std::max(1.5, size.height() / 400.0), true);
         }

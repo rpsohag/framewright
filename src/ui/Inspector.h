@@ -52,6 +52,9 @@ private:
     void editClip(const QString& label, const std::function<void(Clip&)>& fn, bool merge = false);
     void editText(const QString& label, const std::function<void(TextStyle&)>& fn, bool merge = false);
     void setScaleTo(bool fill);
+    /// Changes how the clip looks at the playhead: position, size, rotation and opacity.
+    void editPose(const QString& label, const std::function<void(Clip&)>& fn, bool merge = false);
+    void refreshPose();
     /// The transition being edited: the selected one, else the one on the cut before the selected clip. May be null.
     [[nodiscard]] const Transition* currentTransition(const Clip** carrier = nullptr) const;
     void refreshTransition(const Clip& c, const Transition* tr);
@@ -79,6 +82,10 @@ private:
 
     SliderRow *m_scale, *m_x, *m_y, *m_rotation, *m_opacity;
     QPushButton *m_fit, *m_fill;
+    QToolButton* m_keyframe;
+    QLabel* m_keyframeHint;
+    QCheckBox* m_smooth;
+    QPushButton* m_clearKeyframes;
     SliderRow* m_speed;
     std::shared_ptr<const Project> m_speedBase, m_speedLast; ///< before and after what the slider did so far
     SliderRow* m_crop[4]; ///< left, top, right, bottom

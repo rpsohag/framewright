@@ -31,6 +31,8 @@ public:
     [[nodiscard]] QRectF headerButton(int track, int button) const; ///< 0 mute, 1 hide (video), 2 lock
     /// Dot that sets the length of a sound's fade. Empty if the clip has none or is too narrow.
     [[nodiscard]] QRectF fadeHandle(const QString& clipId, ops::Edge edge) const;
+    /// The diamond of a keyframe; empty if it lies outside the clip.
+    [[nodiscard]] QRectF keyframeRect(const QString& clipId, int index) const;
 
 signals:
     void zoomChanged(double pps);
@@ -54,14 +56,15 @@ protected:
     bool viewportEvent(QEvent* e) override;
 
 private:
-    enum class Drag { None, Scrub, Press, Move, TrimStart, TrimEnd, FadeIn, FadeOut, BlockPress, BlockMove, BlockTrimStart, BlockTrimEnd, Marquee };
-    enum class Part { None, Ruler, Header, Lane, Body, StartEdge, EndEdge, FadeIn, FadeOut, Block, BlockStart, BlockEnd };
+    enum class Drag { None, Scrub, Press, Move, TrimStart, TrimEnd, FadeIn, FadeOut, Keyframe, BlockPress, BlockMove, BlockTrimStart, BlockTrimEnd, Marquee };
+    enum class Part { None, Ruler, Header, Lane, Body, StartEdge, EndEdge, FadeIn, FadeOut, Keyframe, Block, BlockStart, BlockEnd };
     struct Hit {
         Part part = Part::None;
         int track = -1;
         QString clip;
         QString block; ///< transition or effect
         int button = -1;
+        int keyframe = -1;
     };
     struct DropGhost {
         int track = -1; ///< -1: a new track

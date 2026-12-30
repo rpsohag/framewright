@@ -1,3 +1,4 @@
+#include "core/Keyframes.h"
 #include "media/MediaProbe.h"
 #include "preview/PlaybackEngine.h"
 #include "render/AudioMixer.h"
@@ -500,6 +501,42 @@ private slots:
         QCOMPARE(m_compositor->takeErrors().size(), 1);
         (void)render(p, 0);
         QVERIFY(m_compositor->takeErrors().isEmpty()); // said once
+    }
+
+    void keyframesMoveThePicture()
+    {
+        Project p = Project::create();
+        const auto id = ops::addClipAt(p, ops::makeAssetClip(p, import(p, "red.mp4")), 0);
+        auto& c = *p.clip(id);
+        c.scale = 0.25;
+        c.posX = -0.25;
+        QVERIFY(addKeyframe(c, 0, p.fps));
+        Clip end = c;
+        end.posX = 0.25;
+        end.opacity = 0.5;
+        setPoseAt(c, end, kSecond, p.fps);
+        QCOMPARE(c.keyframes.size(), 2);
+        const auto lit = [&](const QImage& img, int x) { return qRed(img.pixel(x, 180)); };
+        const QImage a = render(p, 0), b = render(p, kSecond / 2), d = render(p, kSecond);
+        QVERIFY(lit(a, 160) > 200 && lit(a, 320) < 10 && lit(a, 480) < 10);
+        QVERIFY(lit(b, 160) < 10 && lit(b, 320) > 150 && lit(b, 320) < 185 && lit(b, 480) < 10);
+        QVERIFY(lit(d, 160) < 10 && lit(d, 320) < 10 && lit(d, 480) > 95 && lit(d, 480) < 125);
+        // A text that grows is sharp at its largest.
+        Project q = Project::create();
+        TextStyle style;
+        style.text = "Grow";
+        style.shadow = false;
+        const auto text = ops::insertOnNewTrack(q, ops::makeTextClip(q, style), 0);
+        auto& k = *q.clip(text);
+        k.scale = 3;
+        const QImage large = render(q, kSecond);
+        k.scale = 0.2;
+        QVERIFY(addKeyframe(k, 0, q.fps));
+        Clip big = k;
+        big.scale = 3;
+        setPoseAt(k, big, kSecond, q.fps);
+        QVERIFY(difference(render(q, kSecond), large) < 0.2);
+        QVERIFY(difference(render(q, 0), large) > 5);
     }
 
     void textIsDrawnWhereTheLayoutSays()

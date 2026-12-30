@@ -50,6 +50,8 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    background colour** under Green screen. The colour is found automatically; the pipette picks another one.
    **Speed** makes a clip faster or slower, from 0.1× to 10×, also with a right-click on the timeline. Voices keep their pitch,
    and the clips after it on the track move along.
+   To animate a clip, press the diamond next to **Keyframes** (Ctrl+K), move the playhead, and change its position, size,
+   rotation or opacity: it moves from one keyframe to the next. Drag the diamonds on the clip to change the times.
 4. Drag a transition to a cut, or click one to add it at the cut nearest the playhead. Transitions sit in their own row
    above the clips. Drag a block to any time over the clips and drag its edges to change its length. It snaps to cuts and
    the playhead; hold Alt to place it freely. Over a cut it blends the two clips, inside a clip it plays as an effect, and
@@ -93,6 +95,7 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
 | Shift+Left, Shift+Right | One second back or forward | Delete | Delete |
 | Home, End | Go to start or end | Shift+Delete | Delete and close the gap |
 | T | Add text | N | Snapping on or off (hold Alt to ignore it) |
+| Ctrl+K | Add or remove a keyframe | Ctrl+Left, Ctrl+Right | Go to the previous or next keyframe |
 | F11 | Play full screen | Shift+F11 | Open the video in its own window |
 | Ctrl+wheel | Zoom the timeline | Shift+wheel | Scroll the timeline |
 
@@ -101,7 +104,7 @@ to restore them on the next start.
 
 ## Limits
 
-- **Not available:** keyframe animation, animated stickers, echo removal, captions from
+- **Not available:** animated stickers, echo removal, captions from
   speech, nested sequences, and recording. The program does not show buttons for them.
 - Export is H.264 video with AAC audio in MP4, 8-bit standard dynamic range. HDR footage is converted with a simple tone
   curve that has not been checked against reference footage.

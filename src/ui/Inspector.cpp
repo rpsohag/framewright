@@ -1,5 +1,6 @@
 #include "ui/Inspector.h"
 
+#include "core/Keyframes.h"
 #include "render/ClipLayout.h"
 #include "ui/Controller.h"
 #include "ui/Theme.h"
@@ -69,6 +70,9 @@ Inspector::Inspector(Controller* c, QWidget* parent) : QFrame(parent), m_c(c)
 
     connect(&c->session, &EditorSession::projectChanged, this, &Inspector::refresh);
     connect(&c->session, &EditorSession::selectionChanged, this, &Inspector::refresh);
+    connect(&c->engine, &PlaybackEngine::positionChanged, this, [this] {
+        if (const auto* clip = m_c->selectedClip(); clip && !clip->keyframes.isEmpty()) refreshPose();
+    });
     refresh();
 }
 
@@ -281,6 +285,12 @@ void Inspector::buildText()
 void Inspector::buildTransform()
 {
     auto* l = section("Position and size", &m_transformBox);
+    // With keyframes, what is set belongs to the moment at the playhead.
+    const auto bind = [this](SliderRow* row, const QString& label, void (*set)(Clip&, double)) {
+        connect(row, &SliderRow::valueEdited, this, [this, label, set](double v) { editPose(label, [&](Clip& c) { set(c, v); }, true); });
+        connect(row, &SliderRow::editingFinished, this, [this] { m_c->session.sealMerge(); });
+        return row;
+    };
     m_scale = bind(new SliderRow("Scale", {5, 400, 1, 100, 0, "%"}), "Scale", [](Clip& c, double v) { c.scale = v / 100; });
     m_x = bind(new SliderRow("X", {-100, 100, 0.5, 0, 1, "%"}), "Position X", [](Clip& c, double v) { c.posX = v / 100; });
     m_y = bind(new SliderRow("Y", {-100, 100, 0.5, 0, 1, "%"}), "Position Y", [](Clip& c, double v) { c.posY = v / 100; });
@@ -297,15 +307,68 @@ void Inspector::buildTransform()
     connect(m_fit, &QPushButton::clicked, this, [this] { setScaleTo(false); });
     connect(m_fill, &QPushButton::clicked, this, [this] { setScaleTo(true); });
     connect(reset, &QPushButton::clicked, this, [this] {
-        editClip("Reset transform", [](Clip& c) { c.posX = c.posY = c.rotation = 0; c.scale = c.opacity = 1; });
+        editPose("Reset transform", [](Clip& c) { c.posX = c.posY = c.rotation = 0; c.scale = c.opacity = 1; });
     });
     for (auto* b : {m_fit, m_fill, reset}) row->addWidget(b, 1);
     l->addLayout(row);
+
+    auto* keys = new QHBoxLayout;
+    keys->setSpacing(2);
+    auto* name = new QLabel("Keyframes");
+    name->setObjectName("dim");
+    name->setFixedWidth(68);
+    keys->addWidget(name);
+    keys->addWidget(actionButton(m_c->actions.previousKeyframe));
+    m_keyframe = iconButton("keyframe", m_c->actions.keyframe->toolTip());
+    m_keyframe->setObjectName("keyframe");
+    connect(m_keyframe, &QToolButton::clicked, m_c->actions.keyframe, &QAction::trigger);
+    keys->addWidget(m_keyframe);
+    keys->addWidget(actionButton(m_c->actions.nextKeyframe));
+    keys->addStretch();
+    m_clearKeyframes = new QPushButton("Remove all");
+    m_clearKeyframes->setObjectName("clearKeyframes");
+    m_clearKeyframes->setToolTip("Stop the movement and keep the clip as it looks now");
+    connect(m_clearKeyframes, &QPushButton::clicked, this, [this] { editClip("Remove keyframes", [t = m_c->playhead()](Clip& c) { c = posedAt(c, t); }); });
+    keys->addWidget(m_clearKeyframes);
+    l->addLayout(keys);
+    m_smooth = new QCheckBox("Smooth movement");
+    m_smooth->setObjectName("smoothKeyframes");
+    m_smooth->setToolTip("Start and stop gently at each keyframe instead of moving at an even pace");
+    connect(m_smooth, &QCheckBox::clicked, this, [this](bool on) { editClip("Smooth movement", [=](Clip& c) { for (auto& k : c.keyframes) k.smooth = on; }); });
+    l->addWidget(m_smooth);
+    m_keyframeHint = new QLabel("To animate the clip, press the diamond, move the playhead, and change the position, size, rotation or opacity.");
+    m_keyframeHint->setObjectName("dim");
+    m_keyframeHint->setWordWrap(true);
+    l->addWidget(m_keyframeHint);
+}
+
+void Inspector::editPose(const QString& label, const std::function<void(Clip&)>& fn, bool merge)
+{
+    const auto* clip = m_c->selectedClip();
+    if (clip && !clip->keyframes.isEmpty()) m_c->engine.pause();
+    editClip(label, [&, t = m_c->playhead(), fps = m_c->session.project().fps](Clip& c) {
+        Clip pose = posedAt(c, t);
+        fn(pose);
+        setPoseAt(c, pose, t, fps);
+    }, merge);
+}
+
+void Inspector::refreshPose()
+{
+    const auto* clip = m_c->selectedClip();
+    if (!clip) return;
+    const Clip c = posedAt(*clip, m_c->playhead());
+    m_scale->setValue(c.scale * 100);
+    m_x->setValue(c.posX * 100);
+    m_y->setValue(c.posY * 100);
+    m_rotation->setValue(c.rotation);
+    m_opacity->setValue(c.opacity * 100);
+    m_keyframe->setIcon(keyframeAt(*clip, m_c->playhead(), m_c->session.project().fps) >= 0 ? theme::icon("keyframe-on", theme::kAccent) : theme::icon("keyframe"));
 }
 
 void Inspector::setScaleTo(bool fill)
 {
-    editClip(fill ? "Fill canvas" : "Fit canvas", [&, p = m_c->session.snapshot()](Clip& c) { fitToCanvas(*p, c, fill); });
+    editPose(fill ? "Fill canvas" : "Fit canvas", [&, p = m_c->session.snapshot()](Clip& c) { fitToCanvas(*p, c, fill); });
 }
 
 void Inspector::buildSpeed()
@@ -746,11 +809,11 @@ void Inspector::refresh()
     }
     m_fit->setVisible(!text);
     m_fill->setVisible(!text);
-    m_scale->setValue(c->scale * 100);
-    m_x->setValue(c->posX * 100);
-    m_y->setValue(c->posY * 100);
-    m_rotation->setValue(c->rotation);
-    m_opacity->setValue(c->opacity * 100);
+    refreshPose();
+    m_keyframeHint->setVisible(c->keyframes.isEmpty());
+    m_clearKeyframes->setVisible(!c->keyframes.isEmpty());
+    m_smooth->setVisible(c->keyframes.size() > 1);
+    m_smooth->setChecked(std::all_of(c->keyframes.cbegin(), c->keyframes.cend(), [](const Keyframe& k) { return k.smooth; }));
     for (const auto& [row, value] : {std::pair{m_crop[0], c->cropLeft}, {m_crop[1], c->cropTop}, {m_crop[2], c->cropRight}, {m_crop[3], c->cropBottom}}) row->setValue(value * 100);
     if (visual && !text) refreshFilter(*c);
     m_key->setChecked(c->key.on);

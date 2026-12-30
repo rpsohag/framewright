@@ -1,5 +1,6 @@
 #include "ui/PreviewPanel.h"
 
+#include "core/Keyframes.h"
 #include "render/ClipLayout.h"
 #include "ui/Controller.h"
 #include "ui/Theme.h"
@@ -64,7 +65,7 @@ QRectF PreviewSurface::picture() const
 QPolygonF PreviewSurface::quadOf(const Clip& c) const
 {
     const QRectF pic = picture();
-    return clipQuad(m_c->session.project(), c, pic.size()).translated(pic.topLeft());
+    return clipQuad(m_c->session.project(), posedAt(c, m_c->playhead()), pic.size()).translated(pic.topLeft());
 }
 
 const Clip* PreviewSurface::clipAt(QPointF pos) const
@@ -113,7 +114,8 @@ void PreviewSurface::mousePressEvent(QMouseEvent* e)
     }
     if (!c) return;
     m_press = e->position();
-    m_original = *c;
+    m_original = posedAt(*c, t);
+    m_time = t;
     m_base = p;
     m_moved = false;
 }
@@ -132,8 +134,10 @@ void PreviewSurface::mouseMoveEvent(QMouseEvent* e)
     m_moved = true;
     const QRectF pic = picture();
     Project next = m_base;
-    auto* c = next.clip(m_original.id);
-    if (!c) return;
+    auto* clip = next.clip(m_original.id);
+    if (!clip) return;
+    Clip pose = m_original;
+    auto* c = &pose;
     if (m_drag == Drag::Move) {
         c->posX = m_original.posX + d.x() / pic.width();
         c->posY = m_original.posY + d.y() / pic.height();
@@ -148,6 +152,7 @@ void PreviewSurface::mouseMoveEvent(QMouseEvent* e)
         if (before > 1) c->scale = std::clamp(m_original.scale * now / before, 0.05, 10.0);
         if (m_c->snapping() && std::abs(c->scale - 1) < 0.02) c->scale = 1;
     }
+    setPoseAt(*clip, pose, m_time, next.fps); // makes a keyframe if the clip has some
     m_c->session.previewEdit(std::move(next));
 }
 

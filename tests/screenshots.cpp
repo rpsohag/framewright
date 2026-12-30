@@ -118,6 +118,13 @@ int main(int argc, char** argv)
     c.applyFilter("tealOrange");
     shoot(w, out + "3e-filters.png");
     c.applyFilter({});
+    c.session.edit("Keyframes", [id = clipOf(0)](Project& p) {
+        p.clip(id)->keyframes = {{.offset = kSecond, .scale = 0.4, .rotation = -20}, {.offset = 3 * kSecond, .posX = 0.2, .scale = 0.8}, {.offset = 5 * kSecond}};
+        return true;
+    });
+    c.engine.seek(c.session.project().clip(clipOf(0))->start + 3 * kSecond);
+    shoot(w, out + "3f-keyframes.png");
+    c.session.undo();
     w.findChild<SidePanel*>()->showPage(SidePanel::Captions);
     c.engine.seek(7 * kSecond);
     c.addCaptions(captionsFromText("Today I will show you something new\nFollow along with me", 7 * kSecond));

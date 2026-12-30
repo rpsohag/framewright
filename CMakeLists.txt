@@ -48,6 +48,7 @@ add_library(fw_core STATIC
     src/core/Effects.cpp src/core/Effects.h
     src/core/Filters.cpp src/core/Filters.h
     src/core/EditorSession.cpp src/core/EditorSession.h
+    src/core/Keyframes.cpp src/core/Keyframes.h
     src/core/LibraryStore.cpp src/core/LibraryStore.h
     src/core/Log.cpp src/core/Log.h
     src/core/Model.cpp src/core/Model.h

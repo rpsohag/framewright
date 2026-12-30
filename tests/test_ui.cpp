@@ -835,6 +835,65 @@ private slots:
         QVERIFY(!row->isVisible());
     }
 
+    void keyframeEditing()
+    {
+        importAll({media("red.mp4")});
+        auto& c = m_window->controller();
+        c.addAssetsToTimeline({assetId("red.mp4")});
+        const QString id = project().tracks[0].clips[0].id;
+        const auto clip = [&] { return *project().clip(id); };
+        c.session.select({id});
+        m_view->setPixelsPerSecond(100);
+        auto* button = m_window->findChild<QToolButton*>("keyframe");
+        auto* clear = m_window->findChild<QPushButton*>("clearKeyframes");
+        QVERIFY(button->isVisible() && !clear->isVisible());
+        c.engine.seek(0);
+        button->click();
+        QCOMPARE(clip().keyframes.size(), 1);
+
+        // A change somewhere else makes a second one; the sliders follow the playhead.
+        SliderRow* rotation = nullptr;
+        for (auto* row : m_window->findChildren<SliderRow*>())
+            if (auto* slider = row->findChild<QSlider*>(); slider->accessibleName() == "Rotation") rotation = row;
+        QVERIFY(rotation);
+        c.engine.seek(2 * kSecond);
+        auto* slider = rotation->findChild<QSlider*>();
+        slider->setValue(slider->maximum());
+        QCOMPARE(clip().keyframes.size(), 2);
+        QCOMPARE(clip().keyframes[1].rotation, 180.0);
+        c.engine.seek(kSecond);
+        QCOMPARE(rotation->value(), 90.0);
+        QCOMPARE(clip().keyframes.size(), 2); // looking does not change anything
+        shortcut(Qt::Key_Left, Qt::ControlModifier);
+        QCOMPARE(c.playhead(), 0);
+        shortcut(Qt::Key_Right, Qt::ControlModifier);
+        QCOMPARE(c.playhead(), 2 * kSecond);
+
+        // Dragging the picture changes the keyframe under the playhead.
+        auto* surface = m_window->findChild<PreviewSurface*>();
+        const QPoint centre = surface->rect().center();
+        QTest::mousePress(surface, Qt::LeftButton, {}, centre);
+        QTest::mouseMove(surface, centre + QPoint(30, 40));
+        QTest::mouseMove(surface, centre + QPoint(60, 40));
+        QTest::mouseRelease(surface, Qt::LeftButton, {}, centre + QPoint(60, 40));
+        QCOMPARE(clip().keyframes.size(), 2);
+        QVERIFY(clip().keyframes[1].posX > 0.05 && clip().keyframes[0].posX == 0);
+
+        // The diamonds on the timeline: click to go there, drag to move.
+        const QPoint first = m_view->keyframeRect(id, 0).center().toPoint(), second = m_view->keyframeRect(id, 1).center().toPoint();
+        QTest::mouseClick(canvas(), Qt::LeftButton, {}, first + QPoint(2, 0));
+        QCOMPARE(c.playhead(), 0);
+        QCOMPARE(clip().start, 0);
+        drag(second, second + QPoint(100, 0));
+        QVERIFY(std::abs(clip().keyframes[1].offset - 3 * kSecond) < 50000);
+        session().undo();
+        QCOMPARE(clip().keyframes[1].offset, 2 * kSecond);
+
+        clear->click();
+        QVERIFY(clip().keyframes.isEmpty());
+        QVERIFY(!clear->isVisible());
+    }
+
     void greenScreen()
     {
         QImage img(640, 360, QImage::Format_RGB32);

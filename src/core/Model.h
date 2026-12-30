@@ -104,6 +104,14 @@ struct ChromaKey {
     bool operator==(const ChromaKey&) const = default;
 };
 
+/// How a clip looks at one moment; see Keyframes.h.
+struct Keyframe {
+    TimeUs offset = 0; ///< from the start of the clip; may lie outside it after trimming
+    double posX = 0, posY = 0, scale = 1, rotation = 0, opacity = 1; ///< as in Clip
+    bool smooth = true; ///< the way to the next one starts and stops gently
+    bool operator==(const Keyframe&) const = default;
+};
+
 enum class ClipType { Media, Text };
 
 inline constexpr double kMaxCrop = 0.95; ///< of two opposite sides together
@@ -126,6 +134,7 @@ struct Clip {
     double scale = 1; ///< 1 = fitted inside the canvas
     double rotation = 0;
     double opacity = 1;
+    QList<Keyframe> keyframes; ///< sorted; if there are any, they take the place of the five values above
     // What is cut off each side of the picture, as a share of its width or height. The rest stays where it is.
     double cropLeft = 0;
     double cropTop = 0;

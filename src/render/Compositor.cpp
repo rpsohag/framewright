@@ -1,5 +1,6 @@
 #include "render/Compositor.h"
 
+#include "core/Keyframes.h"
 #include "core/Log.h"
 #include "render/ClipLayout.h"
 #include "render/ColorTable.h"
@@ -264,8 +265,9 @@ const Compositor::FilterTable& Compositor::filterTable(const QString& filter)
     return it->second;
 }
 
-void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block& effect, const RenderTarget& out)
+void Compositor::drawClip(const Project& p, const Clip& clip, TimeUs t, const Block& effect, const RenderTarget& out)
 {
+    const Clip c = posedAt(clip, t);
     const QSizeF canvas(out.width, out.height);
     const GpuPicture* pic = nullptr;
     ID3D11ShaderResourceView* table = nullptr;
@@ -275,7 +277,7 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block
     Params params;
     if (c.type == ClipType::Text) {
         if (c.text.text.trimmed().isEmpty()) return;
-        pic = m_sources->text(c.text, canvas, c.scale, text::momentAt(c.text, t - c.start, c.duration));
+        pic = m_sources->text(c.text, canvas, largestScale(clip), text::momentAt(c.text, t - c.start, c.duration));
     } else {
         pic = m_sources->media(p, c, std::max<TimeUs>(0, c.sourceTime(t))); // a transition may show it before its start
         if (pic) {
