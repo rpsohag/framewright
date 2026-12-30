@@ -237,7 +237,8 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block
     const QSizeF canvas(out.width, out.height);
     const GpuPicture* pic = nullptr;
     bool offline = false;
-    QSizeF size = contentSize(p, c, canvas);
+    QRectF area = contentRect(p, c, canvas);
+    QRectF part(c.cropLeft, c.cropTop, 1 - c.cropLeft - c.cropRight, 1 - c.cropTop - c.cropBottom); // of the picture
     Params params;
     if (c.type == ClipType::Text) {
         if (c.text.text.trimmed().isEmpty()) return;
@@ -258,7 +259,9 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block
             notice.background = true;
             notice.backgroundColor = QColor(120, 32, 40);
             pic = m_sources->text(notice, canvas, 1);
-            size = text::measure(notice, canvas);
+            const QSizeF size = text::measure(notice, canvas);
+            area = {{-size.width() / 2, -size.height() / 2}, size};
+            part = {0, 0, 1, 1};
         }
     }
     if (!pic) return;
@@ -270,20 +273,28 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block
     if (pic->kind == GpuPicture::Kind::Yuv) yuvMatrix(*pic, params.yuv);
 
     const QTransform tr = clipTransform(c, canvas);
-    const double hw = size.width() / 2, hh = size.height() / 2;
-    const QPointF corners[4] = {{-hw, -hh}, {hw, -hh}, {-hw, hh}, {hw, hh}};
+    const QPointF corners[4] = {area.topLeft(), area.topRight(), area.bottomLeft(), area.bottomRight()};
     // Texture corner shown at each output corner, for sources stored rotated.
     static constexpr float uv[4][4][2] = {{{0, 0}, {1, 0}, {0, 1}, {1, 1}}, {{0, 1}, {0, 0}, {1, 1}, {1, 0}}, {{1, 1}, {0, 1}, {1, 0}, {0, 0}}, {{1, 0}, {1, 1}, {0, 0}, {0, 1}}};
     int rotation = pic->rotation / 90 & 3;
+    const auto textureAt = [&](int corner) {
+        const double x = corner % 2 ? part.right() : part.left(), y = corner / 2 ? part.bottom() : part.top();
+        const auto& k = uv[rotation];
+        const auto mix = [&](int i) { return float(k[0][i] + x * (k[1][i] - k[0][i]) + y * (k[2][i] - k[0][i])); };
+        return std::pair(mix(0), mix(1));
+    };
     ID3D11ShaderResourceView *picture = pic->srv0.Get(), *chroma = pic->srv1.Get();
     if (effect && !offline) {
         // The upright picture by itself, about as large as it will be shown; the effect works on that.
-        const QSizeF shown = size * c.scale, limit = canvas * 2;
+        const QSizeF shown = area.size() * c.scale, limit = canvas * 2;
         const double shrink = std::min({1.0, limit.width() / shown.width(), limit.height() / shown.height(), 8192 / std::max(shown.width(), shown.height())});
         const int w = std::max(8, int(std::lround(shown.width() * shrink))), h = std::max(8, int(std::lround(shown.height() * shrink)));
         if (auto* layers = effectLayers(w, h)) {
             Vertex full[4];
-            for (int i = 0; i < 4; ++i) full[i] = {i % 2 ? 1.0f : -1.0f, i / 2 ? -1.0f : 1.0f, uv[rotation][i][0], uv[rotation][i][1]};
+            for (int i = 0; i < 4; ++i) {
+                const auto [s, u] = textureAt(i);
+                full[i] = {i % 2 ? 1.0f : -1.0f, i / 2 ? -1.0f : 1.0f, s, u};
+            }
             params.adjust[3] = 1;
             drawQuad(layers->a.rtv.Get(), w, h, full, params, m_psLayer.Get(), picture, chroma, false);
             const auto& done = applyEffect(*effect.effect, double(t - effect.start) / kSecond, *layers);
@@ -294,13 +305,14 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block
             picture = done.srv.Get();
             chroma = nullptr;
             rotation = 0;
+            part = {0, 0, 1, 1};
         }
     }
     Vertex v[4];
     for (int i = 0; i < 4; ++i) {
         const QPointF pt = tr.map(corners[i]);
-        const auto& st = uv[rotation][i];
-        v[i] = {float(pt.x() / out.width * 2 - 1), float(1 - pt.y() / out.height * 2), st[0], st[1]};
+        const auto [s, u] = textureAt(i);
+        v[i] = {float(pt.x() / out.width * 2 - 1), float(1 - pt.y() / out.height * 2), s, u};
     }
     drawQuad(out.rtv.Get(), out.width, out.height, v, params, m_psLayer.Get(), picture, chroma, true);
 }

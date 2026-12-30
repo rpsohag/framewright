@@ -55,6 +55,18 @@ static void writeWav(const QString& path, const std::vector<float>& samples)
     if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size()) qFatal("Could not write %s", qPrintable(path));
 }
 
+/// Average over all channels of all pixels.
+static double difference(const QImage& u, const QImage& v)
+{
+    double sum = 0;
+    for (int y = 0; y < u.height(); ++y)
+        for (int x = 0; x < u.width(); ++x) {
+            const QRgb p = u.pixel(x, y), q = v.pixel(x, y);
+            sum += std::abs(qRed(p) - qRed(q)) + std::abs(qGreen(p) - qGreen(q)) + std::abs(qBlue(p) - qBlue(q));
+        }
+    return sum / (u.width() * u.height() * 3);
+}
+
 class TestEngine : public QObject {
     Q_OBJECT
     std::unique_ptr<Compositor> m_compositor;
@@ -328,20 +340,59 @@ private slots:
                 a.setPixel(x, y, qRgb(x * 255 / 319, y * 255 / 179, (x / 20 + y / 20) % 2 * 200));
                 b.setPixel(x, y, qRgb((x / 30) % 2 * 220, 255 - x * 255 / 319, y * 255 / 179));
             }
-        const auto difference = [](const QImage& u, const QImage& v) {
-            double sum = 0;
-            for (int y = 0; y < 180; ++y)
-                for (int x = 0; x < 320; ++x) {
-                    const QRgb p = u.pixel(x, y), q = v.pixel(x, y);
-                    sum += std::abs(qRed(p) - qRed(q)) + std::abs(qGreen(p) - qGreen(q)) + std::abs(qBlue(p) - qBlue(q));
-                }
-            return sum / (320 * 180 * 3);
-        };
         const auto t = TransitionType(type);
         QVERIFY2(difference(m_compositor->transitionFrame(t, 0, a, b), a) < 0.5, "start");
         QVERIFY2(difference(m_compositor->transitionFrame(t, 1, a, b), b) < 0.5, "end");
         const QImage mid = m_compositor->transitionFrame(t, 0.5, a, b);
         QVERIFY(difference(mid, a) > 5 && difference(mid, b) > 5);
+    }
+
+    void croppingCutsTheRightSides()
+    {
+        // Quarters: red, green over blue, white. Also as a file stored rotated, where top left is another corner.
+        QTemporaryDir dir;
+        QImage img(320, 180, QImage::Format_RGB32);
+        for (int y = 0; y < 180; ++y)
+            for (int x = 0; x < 320; ++x) img.setPixel(x, y, y < 90 ? (x < 160 ? qRgb(220, 0, 0) : qRgb(0, 220, 0)) : (x < 160 ? qRgb(0, 0, 220) : qRgb(220, 220, 220)));
+        QVERIFY(img.save(dir.filePath("quarters.png")));
+        auto a = MediaProbe::probe(dir.filePath("quarters.png")).asset;
+        a.id = newId();
+        Project p = Project::create();
+        p.assets.append(a);
+        const auto id = ops::addClipAt(p, ops::makeAssetClip(p, a), 0);
+        auto& c = *p.clip(id);
+        c.cropLeft = 0.25;
+        c.cropBottom = 0.5;
+        QImage out = render(p, 0);
+        QVERIFY(isColour(out.pixel(150, 90), 0, 0, 0)); // cut off
+        QVERIFY(isColour(out.pixel(170, 90), 220, 0, 0)); // the rest is where it was
+        QVERIFY(isColour(out.pixel(330, 170), 0, 220, 0));
+        QVERIFY(isColour(out.pixel(330, 190), 0, 0, 0));
+        // With an effect the same part is seen.
+        QVERIFY(!ops::addEffect(p, 0, EffectType::CameraWiggle, 0).isEmpty());
+        QVERIFY(ops::setEffectAmount(p, p.clip(id)->effects[0].id, 0));
+        QVERIFY(difference(render(p, 0), out) < 1.0);
+        p.clip(id)->effects.clear();
+        // Fill: what is left covers the canvas, even if it is turned.
+        auto& k = *p.clip(id);
+        k.cropLeft = 0.5;
+        fitToCanvas(p, k, true);
+        out = render(p, 0);
+        for (const QPoint at : {QPoint(2, 2), QPoint(637, 357), QPoint(320, 180)}) QVERIFY(isColour(out.pixel(at), 0, 220, 0));
+        k.rotation = 180;
+        fitToCanvas(p, k, false);
+        out = render(p, 0);
+        for (const QPoint at : {QPoint(4, 4), QPoint(635, 355)}) QVERIFY(isColour(out.pixel(at), 0, 220, 0));
+
+        // rotated.mp4 is stored on its side; its left half must be its left half on the screen.
+        Project q = Project::create();
+        const auto r = ops::addClipAt(q, ops::makeAssetClip(q, import(q, "rotated.mp4")), 0);
+        q.clip(r)->cropLeft = 0.5;
+        const QRectF seen = clipQuad(q, *q.clip(r), {640, 360}).boundingRect();
+        out = render(q, 0);
+        QVERIFY(isColour(out.pixel(int(seen.left()) + 3, 180), 224, 32, 32, 12));
+        QVERIFY(isColour(out.pixel(int(seen.left()) - 3, 180), 0, 0, 0));
+        QVERIFY(isColour(out.pixel(int(seen.right()) + 3, 180), 0, 0, 0));
     }
 
     void textIsDrawnWhereTheLayoutSays()

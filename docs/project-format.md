@@ -23,6 +23,7 @@ changed. All times are integer **microseconds**.
       "id": "…", "type": "media", "assetId": "…",
       "start": 0, "duration": 4000000, "sourceIn": 500000,
       "transform": { "x": 0, "y": 0, "scale": 1, "rotation": 0, "opacity": 1 },  // x, y: fraction of the canvas from its centre
+      "crop": { "left": 0.1, "top": 0, "right": 0, "bottom": 0 },                 // optional; shares of the picture, opposite sides up to 0.95
       "adjust": { "brightness": 0, "contrast": 0, "saturation": 0 },             // -1 to 1
       "audio": { "volume": 1, "muted": false, "fadeIn": 0, "fadeOut": 0,          // volume 0 to 4
                  "balance": 0, "bass": 0, "voice": 0, "treble": 0,                // balance -1 to 1; the others -12 to 12 dB

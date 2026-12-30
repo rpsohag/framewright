@@ -34,6 +34,30 @@ QSizeF contentSize(const Project& p, const Clip& c, QSizeF canvas)
     return QSizeF(a->width, a->height).scaled(canvas, Qt::KeepAspectRatio);
 }
 
+QRectF contentRect(const Project& p, const Clip& c, QSizeF canvas)
+{
+    const QSizeF s = contentSize(p, c, canvas);
+    return {s.width() * (c.cropLeft - 0.5), s.height() * (c.cropTop - 0.5), s.width() * (1 - c.cropLeft - c.cropRight), s.height() * (1 - c.cropTop - c.cropBottom)};
+}
+
+QPolygonF clipQuad(const Project& p, const Clip& c, QSizeF canvas)
+{
+    const QRectF r = contentRect(p, c, canvas);
+    return clipTransform(c, canvas).map(QPolygonF(QList<QPointF>{r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()}));
+}
+
+void fitToCanvas(const Project& p, Clip& c, bool cover)
+{
+    const QSizeF canvas(p.width, p.height);
+    const QRectF r = contentRect(p, c, canvas);
+    const double across = canvas.width() / r.width(), down = canvas.height() / r.height();
+    c.scale = std::clamp(cover ? std::max(across, down) : std::min(across, down), 0.01, 20.0);
+    c.posX = c.posY = 0;
+    const QPointF off = clipTransform(c, canvas).map(r.center()) - QPointF(canvas.width() / 2, canvas.height() / 2);
+    c.posX = -off.x() / canvas.width();
+    c.posY = -off.y() / canvas.height();
+}
+
 namespace text {
 namespace {
 

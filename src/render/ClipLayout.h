@@ -3,6 +3,8 @@
 #include "core/Model.h"
 
 #include <QImage>
+#include <QPolygonF>
+#include <QRectF>
 #include <QSizeF>
 #include <QTransform>
 
@@ -10,8 +12,14 @@ namespace fw {
 
 /// Geometry shared by the compositor and the on-canvas selection handles, so what you grab is what you see.
 
-/// Size of the clip's picture at scale 1 on a canvas of the given size.
+/// Size of the clip's whole picture at scale 1 on a canvas of the given size.
 [[nodiscard]] QSizeF contentSize(const Project& p, const Clip& c, QSizeF canvas);
+/// The part of it that is left after cropping, in picture coordinates.
+[[nodiscard]] QRectF contentRect(const Project& p, const Clip& c, QSizeF canvas);
+/// Its corners on the canvas, clockwise from the top left.
+[[nodiscard]] QPolygonF clipQuad(const Project& p, const Clip& c, QSizeF canvas);
+/// Resizes and moves the clip so that what is left of its picture fits inside the canvas, or covers all of it.
+void fitToCanvas(const Project& p, Clip& c, bool cover);
 /// Maps picture coordinates (centred on 0,0, at scale 1) to canvas pixels.
 [[nodiscard]] QTransform clipTransform(const Clip& c, QSizeF canvas);
 

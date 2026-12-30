@@ -377,9 +377,7 @@ bool PlaybackEngine::renderSession()
         const QRectF picture = pictureRect(size, *project);
         compositor->blit(canvas, main.backBuffer.Get(), size.width(), size.height(), picture, kSurround);
         if (const auto* c = playing || highlight.isEmpty() ? nullptr : project->clip(highlight); c && t >= c->start && t < c->end()) {
-            const QSizeF s = contentSize(*project, *c, picture.size());
-            const QPolygonF quad = clipTransform(*c, picture.size()).map(QPolygonF(QList<QPointF>{
-                {-s.width() / 2, -s.height() / 2}, {s.width() / 2, -s.height() / 2}, {s.width() / 2, s.height() / 2}, {-s.width() / 2, s.height() / 2}}));
+            const QPolygonF quad = clipQuad(*project, *c, picture.size());
             compositor->drawOutline(main.backBuffer.Get(), size.width(), size.height(), quad.translated(picture.topLeft()), kHighlightColor,
                                     std::max(1.5, size.height() / 400.0), true);
         }

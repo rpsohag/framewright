@@ -63,9 +63,7 @@ QRectF PreviewSurface::picture() const
 QPolygonF PreviewSurface::quadOf(const Clip& c) const
 {
     const QRectF pic = picture();
-    const QSizeF s = contentSize(m_c->session.project(), c, pic.size());
-    const QPolygonF corners(QList<QPointF>{{-s.width() / 2, -s.height() / 2}, {s.width() / 2, -s.height() / 2}, {s.width() / 2, s.height() / 2}, {-s.width() / 2, s.height() / 2}});
-    return clipTransform(c, pic.size()).map(corners).translated(pic.topLeft());
+    return clipQuad(m_c->session.project(), c, pic.size()).translated(pic.topLeft());
 }
 
 const Clip* PreviewSurface::clipAt(QPointF pos) const

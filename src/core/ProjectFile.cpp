@@ -107,6 +107,8 @@ QJsonObject clipToJson(const Clip& c)
         o["assetId"] = c.assetId;
         o["sourceIn"] = qint64(c.sourceIn);
         o["adjust"] = QJsonObject{{"brightness", c.brightness}, {"contrast", c.contrast}, {"saturation", c.saturation}};
+        if (c.cropLeft > 0 || c.cropTop > 0 || c.cropRight > 0 || c.cropBottom > 0)
+            o["crop"] = QJsonObject{{"left", c.cropLeft}, {"top", c.cropTop}, {"right", c.cropRight}, {"bottom", c.cropBottom}};
         o["audio"] = QJsonObject{{"volume", c.volume}, {"muted", c.muted}, {"fadeIn", qint64(c.fadeIn)}, {"fadeOut", qint64(c.fadeOut)},
                                  {"balance", c.balance}, {"bass", c.bass}, {"voice", c.voice}, {"treble", c.treble}, {"denoise", c.denoise}, {"duck", c.duck}};
     } else {
@@ -148,6 +150,11 @@ Clip clipFromJson(const QJsonObject& o)
     c.scale = readNumber(tr, "scale", 1, 0.01, 20);
     c.rotation = readNumber(tr, "rotation", 0, -360, 360);
     c.opacity = readNumber(tr, "opacity", 1, 0, 1);
+    const auto crop = o["crop"].toObject();
+    c.cropLeft = readNumber(crop, "left", 0, 0, kMaxCrop);
+    c.cropTop = readNumber(crop, "top", 0, 0, kMaxCrop);
+    c.cropRight = readNumber(crop, "right", 0, 0, kMaxCrop - c.cropLeft);
+    c.cropBottom = readNumber(crop, "bottom", 0, 0, kMaxCrop - c.cropTop);
     const auto adj = o["adjust"].toObject();
     c.brightness = readNumber(adj, "brightness", 0, -1, 1);
     c.contrast = readNumber(adj, "contrast", 0, -1, 1);

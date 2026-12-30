@@ -95,6 +95,7 @@ inline constexpr double kMaxOutline = 0.2;
 
 enum class ClipType { Media, Text };
 
+inline constexpr double kMaxCrop = 0.95; ///< of two opposite sides together
 inline constexpr double kMaxVolume = 4; ///< +12 dB
 
 struct Clip {
@@ -111,6 +112,11 @@ struct Clip {
     double scale = 1; ///< 1 = fitted inside the canvas
     double rotation = 0;
     double opacity = 1;
+    // What is cut off each side of the picture, as a share of its width or height. The rest stays where it is.
+    double cropLeft = 0;
+    double cropTop = 0;
+    double cropRight = 0;
+    double cropBottom = 0;
     double brightness = 0; ///< -1..1
     double contrast = 0;   ///< -1..1
     double saturation = 0; ///< -1..1

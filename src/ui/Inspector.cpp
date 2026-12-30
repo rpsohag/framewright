@@ -58,6 +58,7 @@ Inspector::Inspector(Controller* c, QWidget* parent) : QFrame(parent), m_c(c)
     buildProject();
     buildText();
     buildTransform();
+    buildCrop();
     buildEffects();
     buildAudio();
     buildTransition();
@@ -302,12 +303,29 @@ void Inspector::buildTransform()
 
 void Inspector::setScaleTo(bool fill)
 {
-    const auto& p = m_c->session.project();
-    const auto* c = m_c->selectedClip();
-    if (!c) return;
-    const QSizeF canvas(p.width, p.height), s = contentSize(p, *c, canvas);
-    const double scale = fill ? std::max(canvas.width() / s.width(), canvas.height() / s.height()) : 1.0;
-    editClip(fill ? "Fill canvas" : "Fit canvas", [=](Clip& k) { k.posX = k.posY = 0; k.scale = scale; });
+    editClip(fill ? "Fill canvas" : "Fit canvas", [&, p = m_c->session.snapshot()](Clip& c) { fitToCanvas(*p, c, fill); });
+}
+
+void Inspector::buildCrop()
+{
+    auto* l = section("Crop", &m_cropBox);
+    static constexpr std::tuple<const char*, double Clip::*, double Clip::*> kSides[] = {
+        {"Left", &Clip::cropLeft, &Clip::cropRight}, {"Top", &Clip::cropTop, &Clip::cropBottom}, {"Right", &Clip::cropRight, &Clip::cropLeft}, {"Bottom", &Clip::cropBottom, &Clip::cropTop}};
+    for (int i = 0; i < 4; ++i) {
+        const auto [name, side, opposite] = kSides[i];
+        m_crop[i] = bind(new SliderRow(name, {0, 90, 0.5, 0, 1, "%"}), QStringLiteral("Crop %1").arg(QString::fromLatin1(name).toLower()),
+                         [side, opposite](Clip& c, double v) { c.*side = std::clamp(v / 100, 0.0, kMaxCrop - c.*opposite); });
+        m_crop[i]->setObjectName(QStringLiteral("crop") + name);
+        l->addWidget(m_crop[i]);
+    }
+    auto* hint = new QLabel("Press Fill above to make what is left cover the canvas.");
+    hint->setObjectName("dim");
+    hint->setWordWrap(true);
+    l->addWidget(hint);
+    auto* reset = new QPushButton("Reset");
+    reset->setToolTip("Show the whole picture again");
+    connect(reset, &QPushButton::clicked, this, [this] { editClip("Reset crop", [](Clip& c) { c.cropLeft = c.cropTop = c.cropRight = c.cropBottom = 0; }); });
+    l->addWidget(reset);
 }
 
 void Inspector::buildAdjust()
@@ -525,7 +543,7 @@ void Inspector::refresh()
     };
     const Clip* carrier = nullptr;
     if (const auto* tr = p.transition(m_c->session.selectedTransition(), &carrier)) {
-        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_adjustBox, m_audioBox, m_effectBox}) w->setVisible(false);
+        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_cropBox, m_adjustBox, m_audioBox, m_effectBox}) w->setVisible(false);
         m_transitionBox->setVisible(true);
         m_subtitle->setWordWrap(false);
         setTitle(transitionName(tr->type), QStringLiteral("Transition on %1, at %2").arg(p.trackLabel(p.trackIndexOfClip(carrier->id)), formatTimecode(carrier->start + tr->offset, p.fps)));
@@ -535,7 +553,7 @@ void Inspector::refresh()
     const auto block = p.block(m_c->session.selectedBlock());
     m_effectBox->setVisible(block.effect);
     if (block.effect) {
-        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setVisible(false);
+        for (auto* w : {m_projectBox, m_textBox, m_transformBox, m_cropBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setVisible(false);
         m_subtitle->setWordWrap(false);
         setTitle(effectInfo(block.effect->type)->name, QStringLiteral("Effect on %1, at %2").arg(p.trackLabel(p.trackIndexOfClip(block.clip->id)), formatTimecode(block.start, p.fps)));
         refreshEffect(block);
@@ -548,6 +566,7 @@ void Inspector::refresh()
     m_transformBox->setVisible(visual);
     m_transitionBox->setVisible(visual);
     m_adjustBox->setVisible(visual && !text);
+    m_cropBox->setVisible(visual && !text);
     m_audioBox->setVisible(c && clipHasAudio(p, *c));
 
     if (count == 0) {
@@ -572,7 +591,7 @@ void Inspector::refresh()
     const bool locked = p.tracks[ti].locked;
     setTitle(p.clipLabel(*c), QStringLiteral("%1 on %2, %3 s%4").arg(isCaption(*c) ? "Caption" : text ? "Text" : visual ? "Clip" : "Audio", p.trackLabel(ti)).arg(seconds(c->duration), 0, 'f', 2)
                                   .arg(locked ? ", track locked" : ""));
-    for (auto* w : {m_textBox, m_transformBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setEnabled(!locked);
+    for (auto* w : {m_textBox, m_transformBox, m_cropBox, m_adjustBox, m_audioBox, m_transitionBox}) w->setEnabled(!locked);
 
     if (text) {
         const auto& t = c->text;
@@ -606,6 +625,7 @@ void Inspector::refresh()
     m_y->setValue(c->posY * 100);
     m_rotation->setValue(c->rotation);
     m_opacity->setValue(c->opacity * 100);
+    for (const auto& [row, value] : {std::pair{m_crop[0], c->cropLeft}, {m_crop[1], c->cropTop}, {m_crop[2], c->cropRight}, {m_crop[3], c->cropBottom}}) row->setValue(value * 100);
     m_brightness->setValue(c->brightness * 100);
     m_contrast->setValue(c->contrast * 100);
     m_saturation->setValue(c->saturation * 100);
