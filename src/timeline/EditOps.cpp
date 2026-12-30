@@ -551,6 +551,92 @@ bool deleteClips(Project& p, const QSet<QString>& ids, bool ripple)
     return any;
 }
 
+bool cutTime(Project& p, const QList<TimeSpan>& spans, const QSet<QString>& background)
+{
+    std::vector<Span> cuts;
+    for (const auto& s : spans)
+        if (const Span cut{frameNear(std::max<TimeUs>(0, s.start), p.fps), frameNear(s.end, p.fps)}; cut.end > cut.start) cuts.push_back(cut);
+    std::sort(cuts.begin(), cuts.end(), [](const Span& a, const Span& b) { return a.start < b.start; });
+    std::vector<Span> merged;
+    for (const auto& c : cuts) {
+        if (!merged.empty() && c.start <= merged.back().end) merged.back().end = std::max(merged.back().end, c.end);
+        else merged.push_back(c);
+    }
+    cuts = std::move(merged);
+    if (cuts.empty()) return false;
+    for (const auto& track : p.tracks)
+        if (track.locked && !track.clips.isEmpty() && frameNear(track.clips.last().end(), p.fps) > cuts.front().start) return false;
+
+    /// Where a frame ends up.
+    const auto moved = [&](std::int64_t frame) {
+        std::int64_t gone = 0;
+        for (const auto& c : cuts)
+            if (frame > c.start) gone += std::min(frame, c.end) - c.start;
+        return frameToTime(frame - gone, p.fps);
+    };
+    const auto at = [&](TimeUs t) { return moved(frameNear(t, p.fps)); };
+    bool any = false;
+    for (auto& track : p.tracks) {
+        QList<Clip> clips;
+        for (const auto& old : track.clips) {
+            Clip c = old;
+            c.start = at(old.start);
+            const auto moveBlocks = [&](auto& blocks) {
+                for (auto& b : blocks) {
+                    const TimeUs from = std::max<TimeUs>(0, old.start + b.offset), start = at(from);
+                    b.duration = at(from + b.duration) - start;
+                    b.offset = start - c.start;
+                }
+                blocks.removeIf([](const auto& b) { return b.duration <= 0; });
+            };
+            moveBlocks(c.transitions);
+            moveBlocks(c.effects);
+            const auto first = frameNear(old.start, p.fps), last = frameNear(old.end(), p.fps);
+            any |= last > cuts.front().start;
+            const auto* a = p.asset(old.assetId);
+            if (old.type == ClipType::Text || !a || a->kind == MediaKind::Image || old.duck || background.contains(old.id)) {
+                c.duration = at(old.end()) - c.start;
+                if (c.duration <= 0) continue;
+                for (auto& k : c.keyframes) k.offset = at(old.start + k.offset) - c.start;
+                for (qsizetype i = c.keyframes.size() - 1; i > 0; --i)
+                    if (c.keyframes[i].offset <= c.keyframes[i - 1].offset) c.keyframes.removeAt(i - 1);
+                clampDependents(c);
+                clips.append(c);
+                continue;
+            }
+            const auto keep = [&](std::int64_t from, std::int64_t to) {
+                if (to <= from) return;
+                Clip piece = c;
+                piece.start = moved(from);
+                piece.duration = moved(to) - piece.start;
+                const TimeUs time = from == first ? old.start : frameToTime(from, p.fps);
+                piece.sourceIn = old.sourceTime(time);
+                for (auto& k : piece.keyframes) k.offset -= time - old.start;
+                if (from != first) piece.fadeIn = 0;
+                if (to != last) piece.fadeOut = 0;
+                clampDependents(piece);
+                clips.append(piece);
+            };
+            const auto before = clips.size();
+            auto from = first;
+            for (const auto& cut : cuts) {
+                if (cut.end <= from || cut.start >= last) continue;
+                keep(from, cut.start);
+                from = cut.end;
+            }
+            keep(from, last);
+            for (auto i = before + 1; i < clips.size(); ++i) { // tidy() hands the blocks over to the piece they lie on
+                clips[i].id = newId();
+                clips[i].transitions.clear();
+                clips[i].effects.clear();
+            }
+        }
+        track.clips = clips;
+        tidy(track, p.fps);
+    }
+    return any;
+}
+
 QSet<QString> duplicateClips(Project& p, const QSet<QString>& ids)
 {
     TimeUs end = 0;

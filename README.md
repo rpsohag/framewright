@@ -52,6 +52,8 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    and the clips after it on the track move along.
    To animate a clip, press the diamond next to **Keyframes** (Ctrl+K), move the playhead, and change its position, size,
    rotation or opacity: it moves from one keyframe to the next. Drag the diamonds on the clip to change the times.
+   To cut the pauses out of a talk, choose **Clip > Remove silent parts** or its button above the timeline: it marks them,
+   lets you set what counts as silence, and removes them from all tracks together, so sound, pictures and texts stay in step.
 4. Drag a transition to a cut, or click one to add it at the cut nearest the playhead. Transitions sit in their own row
    above the clips. Drag a block to any time over the clips and drag its edges to change its length. It snaps to cuts and
    the playhead; hold Alt to place it freely. Over a cut it blends the two clips, inside a clip it plays as an effect, and

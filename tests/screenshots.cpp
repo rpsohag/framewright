@@ -1,10 +1,11 @@
 // Developer tool: opens the real window with some media and saves pictures of it in several states.
-// Usage: screenshots <output folder> <video> <video> <audio> <image>
+// Usage: screenshots <output folder> <video> <video> <audio> <image> [part of a picture's name, to take only those]
 #include "render/TransitionPreviews.h"
 #include "ui/ExportDialog.h"
 #include "ui/MainWindow.h"
 #include "ui/PlayerWindow.h"
 #include "ui/SidePanel.h"
+#include "ui/SilenceDialog.h"
 #include "ui/Theme.h"
 #include "ui/TimelinePanel.h"
 #include "ui/TimelineView.h"
@@ -20,9 +21,15 @@
 
 using namespace fw;
 
+static QString g_only;
+
+/// For things that are still being made. Not needed if only some pictures are wanted.
+static void rest(int ms) { QTest::qWait(g_only.isEmpty() ? ms : std::min(ms, 300)); }
+
 /// Asks Windows for the composed window, which includes the Direct3D preview that QWidget::grab() cannot see.
 static void shoot(QWidget& w, const QString& path)
 {
+    if (!path.contains(g_only)) return;
     QTest::qWait(500);
     const auto hwnd = reinterpret_cast<HWND>(w.winId());
     RECT r;
@@ -48,6 +55,7 @@ int main(int argc, char** argv)
     const QStringList args = QApplication::arguments();
     if (args.size() < 6) return 2;
     const QString out = args[1] + '/';
+    g_only = args.value(6);
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, args[1]);
     QApplication::setOrganizationName("shots");
@@ -81,12 +89,12 @@ int main(int argc, char** argv)
     const TimeUs cut = c.session.project().clip(clipOf(1))->start;
     w.findChild<SidePanel*>()->showPage(SidePanel::Transitions);
     c.engine.seek(cut + 300000);
-    QTest::qWait(1200); // filmstrips and waveforms
+    rest(1200); // filmstrips and waveforms
     shoot(w, out + "2-clip.png");
     w.findChild<SidePanel*>()->showPage(SidePanel::Audio);
     c.addSound("sunny-day", Controller::Placement{.start = 0});
     c.addSound("whoosh", Controller::Placement{.start = cut - 400000});
-    QTest::qWait(6000); // the music is made on first use
+    rest(6000); // the music is made on first use
     for (const auto& t : c.session.project().tracks)
         for (const auto& k : t.clips)
             if (c.session.project().clipLabel(k).startsWith("Sunny")) {
@@ -96,7 +104,7 @@ int main(int argc, char** argv)
             }
     w.timeline()->view()->zoomToFit();
     if (auto* listen = w.findChild<QWidget*>("sound-late-night")) listen->findChild<QToolButton*>()->click();
-    QTest::qWait(4000);
+    rest(4000);
     shoot(w, out + "2b-audio.png");
     if (auto* page = w.findChild<QWidget*>("sound-late-night")) page->findChild<QToolButton*>()->click();
     w.findChild<SidePanel*>()->showPage(SidePanel::Text);
@@ -106,12 +114,12 @@ int main(int argc, char** argv)
     w.findChild<SidePanel*>()->showPage(SidePanel::Stickers);
     c.addSticker("subscribe", Controller::Placement{.start = kSecond, .automatic = true, .position = QPointF(0, 0.33)});
     c.addSticker("in-love", Controller::Placement{.start = kSecond, .automatic = true, .position = QPointF(0.3, -0.2)});
-    QTest::qWait(1500);
+    rest(1500);
     shoot(w, out + "3b-stickers.png");
     w.findChild<SidePanel*>()->showPage(SidePanel::Effects);
     c.placeEffect(EffectType::NextPage, c.session.project().trackIndexOfClip(clipOf(0)), 4 * kSecond);
     c.placeEffect(EffectType::HeartDrift, c.session.project().trackIndexOfClip(clipOf(0)), kSecond / 2);
-    QTest::qWait(3000); // the previews are made on first use
+    rest(3000); // the previews are made on first use
     shoot(w, out + "3c-effects.png");
     w.findChild<SidePanel*>()->showPage(SidePanel::Filters);
     c.session.select({clipOf(0)});
@@ -125,6 +133,14 @@ int main(int argc, char** argv)
     c.engine.seek(c.session.project().clip(clipOf(0))->start + 3 * kSecond);
     shoot(w, out + "3f-keyframes.png");
     c.session.undo();
+    {
+        SilenceDialog d(&c, &w);
+        d.show();
+        rest(500);
+        c.mark({{kSecond, 2 * kSecond}, {4 * kSecond, 5 * kSecond}, {7 * kSecond, 7 * kSecond + kSecond / 2}});
+        shoot(d, out + "3g-silence.png");
+        shoot(w, out + "3h-silence-marks.png");
+    }
     w.findChild<SidePanel*>()->showPage(SidePanel::Captions);
     c.engine.seek(7 * kSecond);
     c.addCaptions(captionsFromText("Today I will show you something new\nFollow along with me", 7 * kSecond));
@@ -135,7 +151,7 @@ int main(int argc, char** argv)
             c.session.select({id});
             break;
         }
-    QTest::qWait(3000); // the previews are made on first use
+    rest(3000); // the previews are made on first use
     shoot(w, out + "3d-captions.png");
     c.session.select({});
     w.resize(1000, 640);
@@ -147,14 +163,14 @@ int main(int argc, char** argv)
         if (auto* player = qobject_cast<PlayerWindow*>(top)) {
             shoot(*player, out + "7-player.png");
             player->setFullScreen(true);
-            QTest::qWait(500);
+            rest(500);
             shoot(*player, out + "8-fullscreen.png");
             // The controls are a window of their own, so they get their own picture.
             if (auto* bar = player->findChild<QFrame*>("playerBar")) bar->grab().save(out + "9-player-bar.png");
             player->close();
             break;
         }
-    QTest::qWait(200);
+    rest(200);
     ExportDialog d(c.session.snapshot(), "C:/Videos/Holiday.mp4", &w);
     d.show();
     shoot(d, out + "5-export.png");

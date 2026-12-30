@@ -67,6 +67,7 @@ const QHash<QByteArray, QByteArray>& glyphs()
         {"pipette", R"(<path d="M4 20l1-4 8.500-8.500 3 3L8 19zM12 6l6 6M15 8.500l2.500-2.500a2.100 2.100 0 0 0-3-3"/>)"},
         {"filter", R"(<circle cx="12" cy="8.500" r="5"/><circle cx="8" cy="15" r="5"/><circle cx="16" cy="15" r="5"/>)"},
         {"speed", R"(<path d="M4.500 17.500a9 9 0 1 1 15 0M12 13.500l4-5"/><circle cx="12" cy="13.500" r="1.200"/>)"},
+        {"silence", R"(<path d="M4 9.500v5M7 6v12M17 6v12M20 9.500v5M10.300 12h.1M13.600 12h.1"/>)"},
         {"keyframe", R"(<path d="M12 4.500 19.500 12 12 19.500 4.500 12z"/>)"},
         {"keyframe-on", R"(F:<path d="M12 4.500 19.500 12 12 19.500 4.500 12z"/>)"},
         {"canvas", R"(<rect x="3.500" y="7.500" width="17" height="9" rx="1.500"/><path stroke-dasharray="2 2.400" d="M8 4h8v16H8z"/>)"},

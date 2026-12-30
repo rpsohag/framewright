@@ -181,6 +181,84 @@ private slots:
         QVERIFY(!ops::setSpeed(f.p, text, 2));
     }
 
+    void findsPauses()
+    {
+        Fixture f;
+        const auto id = f.add(kSecond, 4 * kSecond);
+        QByteArray peaks(10 * kLevelsPerSecond, char(100));
+        const auto quiet = [&](double from, double to) { std::fill(peaks.begin() + int(from * kLevelsPerSecond), peaks.begin() + int(to * kLevelsPerSecond), char(2)); };
+        quiet(1, 2);
+        quiet(2.5, 2.7);
+        quiet(3.2, 4);
+        const auto listen = [&] { return soundLevels(f.p, {id}, [&](const MediaAsset&) { return peaks; }); };
+        const auto levels = listen();
+        QVERIFY(levels[0] < 0 && levels[kLevelsPerSecond + 5] > 0.3 && levels[2 * kLevelsPerSecond + 5] < 0.01);
+        const double level = suggestedPauseLevel(levels);
+        QVERIFY(level > 2 / 255.0 && level < 100 / 255.0);
+        const TimeUs keep = kSecond / 10;
+        // Nothing needs to stay where the clip ends.
+        QCOMPARE(pauses(levels, {.level = level, .shortest = kSecond / 2, .keep = keep}), (QList<TimeSpan>{{2 * kSecond + keep, 3 * kSecond - keep}, {4 * kSecond + kSecond / 5 + keep, 5 * kSecond}}));
+        QCOMPARE(pauses(levels, {.level = level, .shortest = kSecond / 10, .keep = 0}).size(), 3);
+        QVERIFY(pauses(levels, {.level = 0.001}).isEmpty());
+        const QByteArray speech = std::exchange(peaks, QByteArray(peaks.size(), char(31)));
+        for (qsizetype i = 0; i < peaks.size(); ++i)
+            if (i % 60 < 30) peaks[i] = char(32);
+        QVERIFY(pauses(listen(), {.level = suggestedPauseLevel(listen())}).isEmpty()); // an even sound has none
+        peaks = speech;
+        f.p.clip(id)->speed = 2; // the same pause in half the time
+        QCOMPARE(pauses(listen(), {.level = level, .shortest = kSecond / 2, .keep = 0}).first(), (TimeSpan{kSecond + kSecond / 2, 2 * kSecond}));
+        peaks.fill(char(0));
+        QVERIFY(pauses(listen(), {.level = level}).isEmpty()); // a video without sound is not one long pause
+    }
+
+    void cutTimeKeepsTracksTogether()
+    {
+        Fixture f;
+        ops::addTrack(f.p, TrackKind::Video);
+        const int top = 0, main = 1, sound = 2;
+        const auto video = f.add(0, 8 * kSecond, main), voice = f.add(0, 8 * kSecond, sound), later = f.add(9 * kSecond, kSecond, main);
+        TextStyle style;
+        style.text = "Title";
+        const auto text = ops::insertClip(f.p, ops::makeTextClip(f.p, style), top, 3 * kSecond); // 3 s to 6 s
+        const TimeUs textEnd = f.p.clip(text)->end();
+        ops::addTrack(f.p, TrackKind::Audio);
+        const auto music = f.add(0, 10 * kSecond, 3);
+        f.p.clip(music)->duck = true;
+        const auto effect = ops::addEffect(f.p, main, EffectType::RgbShear, 5 * kSecond, kSecond);
+        f.p.clip(video)->fadeIn = f.p.clip(video)->fadeOut = kSecond / 2;
+
+        QVERIFY(ops::cutTime(f.p, {{4 * kSecond, 5 * kSecond}, {kSecond, 2 * kSecond}}));
+        QVERIFY2(violation(f.p).isEmpty(), qPrintable(violation(f.p)));
+        const auto &v = f.p.tracks[main].clips, &a = f.p.tracks[sound].clips;
+        QCOMPARE(v.size(), 4);
+        QCOMPARE(a.size(), 3);
+        for (int i = 0; i < 3; ++i) { // picture and voice are still the same
+            QCOMPARE(v[i].start, a[i].start);
+            QCOMPARE(v[i].sourceIn, a[i].sourceIn);
+        }
+        QCOMPARE(v[1].start, kSecond);
+        QCOMPARE(v[1].sourceIn, 2 * kSecond);
+        QCOMPARE(v[2].sourceIn, 5 * kSecond);
+        QCOMPARE(v[0].id, video);
+        QVERIFY(v[0].fadeIn > 0 && v[0].fadeOut == 0 && v[1].fadeIn == 0 && v[2].fadeOut > 0);
+        QCOMPARE(f.p.clip(later)->start, 7 * kSecond);
+        QCOMPARE(f.p.clip(text)->start, 2 * kSecond);
+        QCOMPARE(f.p.clip(text)->end(), textEnd - 2 * kSecond);
+        QCOMPARE(f.p.tracks[3].clips.size(), 1); // the music plays on
+        QCOMPARE(f.p.clip(music)->duration, 8 * kSecond);
+        QCOMPARE(f.p.block(effect).start, 3 * kSecond); // over the same picture
+        QCOMPARE(f.p.block(effect).clip->id, v[2].id);
+
+        f.p.tracks[top].locked = true;
+        const Project before = f.p;
+        QVERIFY(!ops::cutTime(f.p, {{0, kSecond}}));
+        QCOMPARE(f.p, before);
+        f.p.tracks[top].locked = false;
+        QVERIFY(ops::cutTime(f.p, {{0, 100 * kSecond}}));
+        QVERIFY(f.p.isEmpty());
+        Q_UNUSED(voice);
+    }
+
     void keyframes()
     {
         Fixture f;
@@ -659,7 +737,8 @@ private slots:
                 if (ids.isEmpty()) break;
                 const QString id = ids[pick(int(ids.size()))], other = ids[pick(int(ids.size()))];
                 const TimeUs t = TimeUs(pick(30'000'000));
-                switch (pick(13)) {
+                switch (pick(14)) {
+                case 13: ops::cutTime(f.p, {{t, t + TimeUs(pick(3'000'000))}, {t + TimeUs(pick(5'000'000)), t + 6 * kSecond}}, pick(2) ? QSet<QString>{other} : QSet<QString>{}); break;
                 case 0: ops::moveClips(f.p, {id}, t - 15 * kSecond, pick(3) - 1); break;
                 case 12: ops::setSpeed(f.p, id, 0.1 + pick(40) / 10.0); break;
                 case 1: ops::moveClips(f.p, {id, other}, t - 15 * kSecond, pick(3) - 1); break;

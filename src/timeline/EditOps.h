@@ -2,6 +2,7 @@
 
 #include "core/Captions.h"
 #include "core/Model.h"
+#include "timeline/Silence.h"
 
 #include <QSet>
 #include <optional>
@@ -58,6 +59,9 @@ bool splitClips(Project& p, const QSet<QString>& ids, TimeUs t);
 /// comes after it on the track moves along.
 bool setSpeed(Project& p, const QString& id, double speed);
 bool deleteClips(Project& p, const QSet<QString>& ids, bool ripple);
+/// Takes stretches of time out of all tracks, so that everything stays in step. Texts, pictures and sound in the background
+/// (`Clip::duck`, or one of `background`) are not cut into pieces but get shorter. Not possible if that concerns a locked track.
+bool cutTime(Project& p, const QList<TimeSpan>& spans, const QSet<QString>& background = {});
 /// Returns the ids of the copies.
 QSet<QString> duplicateClips(Project& p, const QSet<QString>& ids);
 

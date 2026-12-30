@@ -22,6 +22,8 @@ make("vp9.webm" -f lavfi -i "testsrc2=s=640x360:r=25:d=2" -c:v libvpx-vp9 -b:v 5
 make("rotated.mp4" -display_rotation 90 -i "${OUT}/red.mp4" -c copy)
 make("tone.wav" -f lavfi -i "sine=440:r=44100:d=5" -ac 1)
 make("tone.mp3" -f lavfi -i "sine=440:r=44100:d=3" -b:a 128k)
+# Loud for 1 s, a pause of 1.2 s with a little noise, loud, a breath of 0.3 s, loud, and quiet from 4 s on.
+make("speech.wav" -f lavfi -i "sine=300:r=48000:d=6,volume='if(between(t,1,2.2)+between(t,3,3.3)+gte(t,4),0.02,1)':eval=frame" -ac 1)
 make("green.png" -f lavfi -i "color=0x20C040:s=400x300" -frames:v 1)
 make("alpha.png" -f lavfi -i "color=0xFFFFFF@0.5:s=64x64,format=rgba" -frames:v 1)
 file(WRITE "${OUT}/broken.mp4" "this is not a video file at all, just text pretending to be one")

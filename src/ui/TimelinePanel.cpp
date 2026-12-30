@@ -33,6 +33,7 @@ TimelinePanel::TimelinePanel(Controller* c, QWidget* parent) : QFrame(parent)
     for (auto* a : {A.undo, A.redo}) bar->addWidget(actionButton(a));
     separator();
     for (auto* a : {A.split, A.trimLeft, A.trimRight, A.remove}) bar->addWidget(actionButton(a));
+    bar->addWidget(actionButton(A.removeSilence));
     separator();
     bar->addWidget(actionButton(A.addText));
     auto* add = iconButton("add-track", "Add a track");

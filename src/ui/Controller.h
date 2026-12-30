@@ -66,6 +66,7 @@ public:
         QAction *undo, *redo, *cut, *copy, *paste, *duplicate, *selectAll, *deselect;
         QAction *split, *trimLeft, *trimRight, *remove, *rippleDelete, *detachAudio, *normalize, *snap;
         QAction* exportCaptions;
+        QAction* removeSilence; ///< connected by the main window
         QAction *keyframe, *previousKeyframe, *nextKeyframe;
         QAction *addText, *addVideoTrack, *addAudioTrack;
         QAction *playPause, *previousFrame, *nextFrame, *back, *forward, *toStart, *toEnd;
@@ -132,6 +133,13 @@ public:
 
     /// Turns the green screen of the selected clip on or off. The first time it looks for the colour of the screen itself.
     void setKeyOn(bool on);
+    /// The clips to listen to for pauses: the selected ones with sound, else all that can be heard, without music.
+    [[nodiscard]] QSet<QString> speechClips() const;
+    /// Cuts these stretches out of all tracks.
+    void removeParts(const QList<TimeSpan>& parts);
+    /// Shows stretches of time on the timeline.
+    void mark(const QList<TimeSpan>& parts);
+    [[nodiscard]] const QList<TimeSpan>& marked() const { return m_marked; }
     /// Adds a keyframe to the selected clip at the playhead, or removes the one that is there.
     void toggleKeyframe();
     /// While picking, a click in the preview chooses the colour that the selected clip loses.
@@ -148,6 +156,7 @@ signals:
     void notify(fw::Controller::Level level, const QString& message);
     void editTextRequested();
     void pickingChanged(bool on);
+    void markedChanged();
 
 private:
     void createActions();
@@ -166,6 +175,7 @@ private:
     QStringList m_importErrors;
     int m_captionStyle = 0; ///< used last
     bool m_picking = false;
+    QList<TimeSpan> m_marked;
 };
 
 } // namespace fw

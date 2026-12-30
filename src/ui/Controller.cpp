@@ -175,6 +175,8 @@ void Controller::createActions()
     A.exportCaptions = make("caption", QString::fromUtf8("Export captions…"), {}, [] {});
     A.exportCaptions->setToolTip("Save all captions as a subtitle file (SRT or VTT), for example for YouTube");
     A.normalize->setToolTip("Set the volume so that the loudest moment is just below the maximum");
+    A.removeSilence = make("silence", QString::fromUtf8("Remove silent parts…"), {}, [] {});
+    A.removeSilence->setToolTip("Cut the pauses out of speech, on all tracks together");
     A.keyframe = make("keyframe", "Add or remove keyframe", {QKeySequence(Qt::CTRL | Qt::Key_K)}, [this] { toggleKeyframe(); });
     const auto toKeyframe = [this](int direction) {
         const auto* c = selectedClip();
@@ -240,6 +242,7 @@ void Controller::updateActions()
         return k && clipHasAudio(session.project(), *k);
     }));
     const auto* c = selectedClip();
+    A.removeSilence->setEnabled(!speechClips().isEmpty());
     A.keyframe->setEnabled(c && clipHasVideo(session.project(), *c) && session.project().tracks[session.project().trackIndexOfClip(c->id)].kind == TrackKind::Video);
     for (auto* a : {A.previousKeyframe, A.nextKeyframe}) a->setEnabled(c && !c->keyframes.isEmpty());
     A.detachAudio->setEnabled(c && clipHasVideo(session.project(), *c) && clipHasAudio(session.project(), *c)
@@ -613,6 +616,47 @@ void Controller::setKeyOn(bool on)
     }, "key" + id);
     if (changed && on && session.project().clip(id)->key.color == ChromaKey().color) engine.sampleColor(id, std::nullopt);
     if (!on) setPicking(false);
+}
+
+/// Music, which plays on while the rest is cut.
+static bool isBackground(const Project& p, const Clip& c)
+{
+    const auto* a = p.asset(c.assetId);
+    const auto* sound = a ? SoundLibrary::fromPath(a->path) : nullptr;
+    return c.duck || (sound && sound->music);
+}
+
+QSet<QString> Controller::speechClips() const
+{
+    static_assert(kLevelsPerSecond == MediaProbe::kPeaksPerSecond);
+    const auto& p = session.project();
+    QSet<QString> all;
+    for (const auto& t : p.tracks) {
+        if (t.muted) continue;
+        for (const auto& c : t.clips)
+            if (clipHasAudio(p, c) && !p.asset(c.assetId)->missing && !c.muted && c.volume > 0 && !isBackground(p, c)) all.insert(c.id);
+    }
+    const auto selected = all & session.selection();
+    return selected.isEmpty() ? all : selected;
+}
+
+void Controller::removeParts(const QList<TimeSpan>& parts)
+{
+    TimeUs before = 0; // the playhead stays at the same picture
+    for (const auto& s : parts) before += std::clamp<TimeUs>(playhead() - s.start, 0, s.end - s.start);
+    QSet<QString> background;
+    for (const auto& t : session.project().tracks)
+        for (const auto& c : t.clips)
+            if (isBackground(session.project(), c)) background.insert(c.id);
+    engine.pause();
+    if (session.edit("Remove silent parts", [&](Project& p) { return ops::cutTime(p, parts, background); })) engine.seek(playhead() - before);
+    else emit notify(Level::Info, "Unlock all tracks first. Parts are cut out of all of them, so that everything stays together.");
+}
+
+void Controller::mark(const QList<TimeSpan>& parts)
+{
+    m_marked = parts;
+    emit markedChanged();
 }
 
 void Controller::toggleKeyframe()

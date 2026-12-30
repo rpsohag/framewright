@@ -7,6 +7,7 @@
 #include "ui/PresetTile.h"
 #include "ui/PreviewPanel.h"
 #include "ui/SidePanel.h"
+#include "ui/SilenceDialog.h"
 #include "ui/Theme.h"
 #include "ui/TimelinePanel.h"
 #include "ui/TimelineView.h"
@@ -833,6 +834,41 @@ private slots:
         QCOMPARE(project().clip(id)->duration, length);
         c.session.select({still});
         QVERIFY(!row->isVisible());
+    }
+
+    void removeSilentParts()
+    {
+        importAll({media("speech.wav"), media("red.mp4")});
+        auto& c = m_window->controller();
+        QVERIFY(!c.actions.removeSilence->isEnabled());
+        c.addAssetsToTimeline({assetId("speech.wav")});
+        c.engine.seek(0);
+        c.addAssetsToTimeline({assetId("red.mp4")});
+        QVERIFY(c.actions.removeSilence->isEnabled());
+        const TimeUs before = project().duration();
+        QCOMPARE(before, 6 * kSecond);
+        c.engine.seek(3 * kSecond);
+        bool seen = false;
+        QTimer::singleShot(0, this, [&] {
+            auto* d = qobject_cast<SilenceDialog*>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            auto* remove = d->findChild<QPushButton*>("primary");
+            QTRY_VERIFY(remove->isEnabled());
+            QCOMPARE(d->parts().size(), 2); // the breath stays
+            QCOMPARE(c.marked(), d->parts());
+            seen = true;
+            remove->click();
+        });
+        c.actions.removeSilence->trigger();
+        QVERIFY(seen);
+        QVERIFY(c.marked().isEmpty());
+        const TimeUs after = project().duration();
+        QVERIFY2(std::abs(after - (6 * kSecond - 900000 - 1850000)) < 150000, qPrintable(QString::number(after)));
+        QVERIFY(std::abs(c.playhead() - 2100000) < 100000); // at the same words
+        for (const auto& t : project().tracks)
+            if (!t.clips.isEmpty()) QCOMPARE(t.clips[1].start, project().tracks[0].clips[1].start);
+        session().undo();
+        QCOMPARE(project().duration(), before);
     }
 
     void keyframeEditing()

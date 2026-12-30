@@ -55,6 +55,7 @@ TimelineView::TimelineView(Controller* c, QWidget* parent) : QAbstractScrollArea
         viewport()->update();
     });
     connect(&c->media, &MediaService::visualsChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(c, &Controller::markedChanged, viewport(), qOverload<>(&QWidget::update));
     connect(&c->engine, &PlaybackEngine::positionChanged, this, [this](TimeUs t) {
         m_playhead = t;
         if (m_c->engine.isPlaying()) ensurePlayheadVisible(t);
@@ -540,6 +541,10 @@ void TimelineView::paintEvent(QPaintEvent*)
             for (const auto& e : c.effects) paintBlock(p, e.id, dimmed);
         }
     }
+    for (const auto& s : m_c->marked()) {
+        const QRectF r(xAt(s.start), kRuler, std::max(1.0, xAt(s.end) - xAt(s.start)), lanes.height());
+        p.fillRect(r, QColor(0xff, 0x45, 0x45, 90));
+    }
     if (proj.isEmpty() && !m_ghost) {
         p.setPen(theme::kTextFaint);
         QFont f = font();
@@ -1015,6 +1020,7 @@ void TimelineView::contextMenuEvent(QContextMenuEvent* e)
                 m_c->session.edit("Mute clip", [&](Project& p) { p.clip(id)->muted = !p.clip(id)->muted; return true; });
             });
             menu.addAction(A.normalize);
+            menu.addAction(A.removeSilence);
         }
         menu.addSeparator();
         menu.addAction(A.remove);
