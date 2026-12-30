@@ -982,14 +982,15 @@ void TimelineView::contextMenuEvent(QContextMenuEvent* e)
     } else if (const auto b = project().block(h.block)) {
         m_c->session.selectBlock(h.block);
         const bool locked = project().tracks[h.track].locked;
-        QString category;
+        QMenu* sub = nullptr;
         for (const auto& info : effectInfos()) {
-            if (!category.isEmpty() && info.category != category) menu.addSeparator();
-            category = info.category;
-            auto* a = menu.addAction(info.name, this, [this, type = info.type, id = h.block] { m_c->setEffectType(id, type); });
+            if (!sub || sub->title() != info.category) {
+                sub = menu.addMenu(info.category);
+                sub->setEnabled(!locked);
+            }
+            auto* a = sub->addAction(info.name, this, [this, type = info.type, id = h.block] { m_c->setEffectType(id, type); });
             a->setCheckable(true);
             a->setChecked(b.effect->type == info.type);
-            a->setEnabled(!locked);
         }
         menu.addSeparator();
         menu.addAction(theme::icon("delete"), "Remove effect", A.remove, &QAction::trigger)->setEnabled(!locked);

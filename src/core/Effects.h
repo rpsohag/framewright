@@ -8,8 +8,13 @@
 namespace fw {
 
 /// Picture effects. The numbers are shared with render/EffectShaders.h.
-enum class EffectType { None, GrainyCrackle, OldTv, RgbShear, CameraWiggle, RocketAscent, NextPage, HeartDrift, BokehFlash };
-inline constexpr int kEffectCount = 9; ///< with None
+enum class EffectType {
+    None, GrainyCrackle, OldTv, RgbShear, CameraWiggle, RocketAscent, NextPage, HeartDrift, BokehFlash, AgedFilmGrain,
+    PrismRingExpand, CubePop, PhoneTriple, DigitalScreen, HeartPattern, HeartZoom, BeastMorph, CircleShock, LensFlash,
+    PolaroidFan, Mushroom, PortraitMelt, ParallaxShake, StaticCopy, GoldDustFade, LaserGridScan, RgbShiftWrap,
+    ScribbleOver, LensOrbs, SnowBokehGlow, RoadtripGrunge, StainedGlassGlow, PolaroidSway, PinkGlowBurst, SkullAltar
+};
+inline constexpr int kEffectCount = 35; ///< with None
 
 /// A block on the track's effects row: it changes the pictures of the track while it lasts, also across cuts. It is stored
 /// with the clip that it covers most of, so that it travels with it, at `offset` from that clip's start.

@@ -244,11 +244,12 @@ private slots:
 
     void contactSheet()
     {
-        // For looking at: all effects, if asked for.
+        // For looking at: all effects, if asked for, also on an upright picture (FRAMEWRIGHT_EFFECT_UPRIGHT).
         const QString out = qEnvironmentVariable("FRAMEWRIGHT_EFFECT_SHEET");
         if (out.isEmpty()) QSKIP("Set FRAMEWRIGHT_EFFECT_SHEET to a folder to get pictures of all effects.");
         const QImage photo(qEnvironmentVariable("FRAMEWRIGHT_EFFECT_PHOTO"));
         const QImage picture = photo.isNull() ? EffectPreviews::scene({1280, 720}) : photo.scaled(1280, 720, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation).copy(0, 0, 1280, 720);
+        const QImage shown = qEnvironmentVariableIsSet("FRAMEWRIGHT_EFFECT_UPRIGHT") ? picture.copy(440, 0, 405, 720) : picture;
         constexpr int kColumns = 6, kPerSheet = 4;
         for (int first = 0; first < effectInfos().size(); first += kPerSheet) {
             QImage sheet(kColumns * 324, kPerSheet * 205, QImage::Format_RGB32);
@@ -260,7 +261,7 @@ private slots:
                 for (int f = 0; f < kColumns; ++f) {
                     const double t = 0.35 + 0.32 * f;
                     const QPoint at(f * 324, i * 205);
-                    p.drawImage(at, m_compositor->effectFrame({.type = info.type, .amount = info.amount}, t, picture).scaled(320, 180, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+                    p.drawImage(at, m_compositor->effectFrame({.type = info.type, .amount = info.amount}, t, shown).scaled(320, 180, Qt::KeepAspectRatio, Qt::SmoothTransformation));
                     p.drawText(at + QPoint(4, 196), QStringLiteral("%1, %2 s").arg(info.name).arg(t));
                 }
             }
