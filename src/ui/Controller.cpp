@@ -72,6 +72,14 @@ Controller::Controller(QObject* parent)
         emit notify(Level::Error, message.toHtmlEscaped());
     });
     connect(&session, &EditorSession::assetsChanged, this, &Controller::restoreLibraryFiles);
+    connect(&session, &EditorSession::assetsChanged, this, &Controller::updateProxies);
+    connect(&proxies, &ProxyService::ready, this, [this](const QString& path, const QString& proxy) {
+        if (!actions.smoothPreview->isChecked()) return;
+        session.updateAssets([&](QList<MediaAsset>& assets) {
+            for (auto& a : assets)
+                if (a.path == path) a.proxy = proxy;
+        }, false);
+    });
     connect(&engine, &PlaybackEngine::warning, this, [this](const QString& m) { emit notify(Level::Warning, m.toHtmlEscaped()); });
     connect(&engine, &PlaybackEngine::fatalError, this, [this](const QString& m) { emit notify(Level::Error, m.toHtmlEscaped()); });
     connect(&engine, &PlaybackEngine::playingChanged, this, [this](bool playing) {
@@ -218,6 +226,13 @@ void Controller::createActions()
     });
     A.zoomIn = make("zoom-in", "Zoom in", {QKeySequence(Qt::CTRL | Qt::Key_Equal), QKeySequence(Qt::CTRL | Qt::Key_Plus)}, [] {});
     A.zoomOut = make("zoom-out", "Zoom out", {QKeySequence(Qt::CTRL | Qt::Key_Minus)}, [] {});
+    A.smoothPreview = make("film", "Smooth preview of large videos", {}, [this] {
+        QSettings().setValue("preview/proxies", actions.smoothPreview->isChecked());
+        updateProxies();
+    });
+    A.smoothPreview->setCheckable(true);
+    A.smoothPreview->setChecked(QSettings().value("preview/proxies", false).toBool());
+    A.smoothPreview->setToolTip("Makes small copies of videos larger than full HD in the background and shows those in the preview. Exports always use the original.");
     A.playFullScreen = make("fullscreen", "Play full screen", {QKeySequence(Qt::Key_F11)}, [] {});
     A.playerWindow = make("pop-out", "Open video in its own window", {QKeySequence(Qt::SHIFT | Qt::Key_F11)}, [] {});
     A.zoomFit = make("fit", "Fit timeline", {QKeySequence(Qt::SHIFT | Qt::Key_Z)}, [] {});
@@ -324,6 +339,21 @@ void Controller::onImported(const MediaAsset& imported)
         assets.append(a);
     });
     for (const auto& where : m_placements.take(a.path)) placeAsset(id, where);
+    if (ProxyService::isLarge(a) && !actions.smoothPreview->isChecked() && !QSettings().value("hints/smoothPreview").toBool()) {
+        QSettings().setValue("hints/smoothPreview", true);
+        emit notify(Level::Info, "This is a large video. If it does not play smoothly, turn on <b>View > Smooth preview of large videos</b>.");
+    }
+}
+
+void Controller::updateProxies()
+{
+    const bool on = actions.smoothPreview->isChecked();
+    const auto assets = session.project().assets;
+    if (!on) proxies.cancelAll();
+    for (const auto& a : assets)
+        if (on && ProxyService::isLarge(a) && a.proxy.isEmpty()) proxies.request(a);
+    if (!on && std::any_of(assets.cbegin(), assets.cend(), [](const MediaAsset& a) { return !a.proxy.isEmpty(); }))
+        session.updateAssets([](QList<MediaAsset>& all) { for (auto& a : all) a.proxy.clear(); }, false);
 }
 
 void Controller::addSound(const QString& soundId, const std::optional<Placement>& where)

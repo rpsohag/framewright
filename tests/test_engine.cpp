@@ -1,5 +1,6 @@
 #include "core/Keyframes.h"
 #include "media/MediaProbe.h"
+#include "media/ProxyService.h"
 #include "preview/PlaybackEngine.h"
 #include "render/AudioMixer.h"
 #include "render/ClipLayout.h"
@@ -501,6 +502,50 @@ private slots:
         QCOMPARE(m_compositor->takeErrors().size(), 1);
         (void)render(p, 0);
         QVERIFY(m_compositor->takeErrors().isEmpty()); // said once
+    }
+
+    void proxiesShowTheSamePictures()
+    {
+        QTemporaryDir dir;
+        const std::atomic<bool> go = false, stop = true;
+        int index = 0;
+        for (const char* name : {"counter.mp4", "pattern_1080p.mp4", "vp9.webm", "rotated.mp4"}) {
+            Project p = Project::create();
+            const auto a = import(p, name);
+            const auto id = ops::addClipAt(p, ops::makeAssetClip(p, a), 0);
+            const QString path = dir.filePath(QStringLiteral("%1.mp4").arg(index++));
+            double done = 0;
+            const QString error = ProxyService::create(a, path, go, [&](double v) { done = v; });
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QVERIFY(done > 0.9);
+            const auto r = MediaProbe::probe(path);
+            QVERIFY(r.ok && std::max(r.asset.width, r.asset.height) <= 1280);
+            p.assets.last().proxy = path;
+            for (const TimeUs t : {TimeUs(0), frameToTime(1, p.fps), frameToTime(17, p.fps), kSecond, a.duration - frameDuration(p.fps)}) {
+                p.clip(id)->start = 0;
+                m_compositor->setUseProxies(false);
+                const QImage original = render(p, t);
+                m_compositor->setUseProxies(true);
+                const QImage copy = render(p, t);
+                m_compositor->setUseProxies(false);
+                const double d = difference(original, copy);
+                QVERIFY2(d < 4, qPrintable(QStringLiteral("%1 at %2: %3").arg(name).arg(t).arg(d)));
+            }
+        }
+        // Only the preview shows them, and one that has gone does no harm.
+        Project p = Project::create();
+        auto a = import(p, "red.mp4");
+        (void)ops::addClipAt(p, ops::makeAssetClip(p, a), 0);
+        p.assets.last().proxy = media("blue_1000hz.mp4");
+        QVERIFY(qRed(render(p, 0).pixel(320, 180)) > 150);
+        m_compositor->setUseProxies(true);
+        QVERIFY(qBlue(render(p, 0).pixel(320, 180)) > 150);
+        p.assets.last().proxy = dir.filePath("gone.mp4");
+        QVERIFY(qRed(render(p, 0).pixel(320, 180)) > 150);
+        m_compositor->setUseProxies(false);
+        // Nothing is left of one that was stopped.
+        QVERIFY(!ProxyService::create(a, dir.filePath("stopped.mp4"), stop).isEmpty());
+        QCOMPARE(QDir(dir.path()).entryList({"stopped*"}, QDir::Files).size(), 0);
     }
 
     void keyframesMoveThePicture()

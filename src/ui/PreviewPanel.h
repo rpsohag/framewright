@@ -70,6 +70,7 @@ private:
     QStackedLayout* m_stack;
     QVBoxLayout* m_recent;
     QLabel* m_title;
+    QString m_work; ///< what is being prepared, shown after the title
     QLabel* m_current;
     QLabel* m_total;
 };

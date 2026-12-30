@@ -158,7 +158,8 @@ void MainWindow::createMenus()
     auto* view = bar->addMenu("&View");
     view->addActions({A.playPause, A.previousFrame, A.nextFrame, A.back, A.forward, A.toStart, A.toEnd});
     view->addSeparator();
-    view->addActions({A.playFullScreen, A.playerWindow});
+    view->addActions({A.playFullScreen, A.playerWindow, A.smoothPreview});
+    view->setToolTipsVisible(true);
     connect(A.playFullScreen, &QAction::triggered, this, [this] { openPlayer(true); });
     connect(A.playerWindow, &QAction::triggered, this, [this] { openPlayer(false); });
     view->addSeparator();

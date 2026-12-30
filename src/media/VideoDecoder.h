@@ -21,6 +21,8 @@ public:
     /// The frame on screen at `t` (source time from 0). Sequential calls decode forward; jumps seek. Past the end the
     /// last frame is returned. The pointer stays valid until the next call. Null if nothing could be decoded.
     [[nodiscard]] const AVFrame* frameAt(TimeUs t);
+    /// Goes on to the next picture, or to the first one, and says when it is shown. Null after the last.
+    [[nodiscard]] const AVFrame* nextFrame(TimeUs* time);
     /// Changes whenever frameAt() returns a different picture.
     [[nodiscard]] quint64 frameSerial() const { return m_serial; }
 

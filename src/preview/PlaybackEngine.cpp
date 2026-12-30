@@ -313,6 +313,7 @@ bool PlaybackEngine::renderSession()
         emit fatalError(error);
         return false;
     }
+    compositor->setUseProxies(true);
     const auto d3d = compositor->device();
     if (d3d.software) emit warning(QStringLiteral("No compatible GPU was found. The preview runs on the CPU and may be slow."));
 

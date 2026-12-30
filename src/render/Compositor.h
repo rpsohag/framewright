@@ -18,6 +18,8 @@ class Compositor {
 public:
     [[nodiscard]] static std::unique_ptr<Compositor> create(D3DDevice device, QString* error);
 
+    /// For the preview: shows the small copies of videos that have one.
+    void setUseProxies(bool on) { m_sources->setUseProxies(on); }
     /// Renders to `out`, whose size may differ from the project's; everything scales with it.
     void render(const Project& p, TimeUs t, const RenderTarget& out);
     /// Opens the media needed shortly after `t` in the background, so cuts do not stall playback.

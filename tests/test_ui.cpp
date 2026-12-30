@@ -919,6 +919,24 @@ private slots:
         QVERIFY(c.media.pendingImports() == 0);
     }
 
+    void smoothPreview()
+    {
+        auto& c = m_window->controller();
+        importAll({media("uhd.mp4"), media("red.mp4")});
+        c.addAssetsToTimeline({assetId("uhd.mp4")});
+        const auto proxy = [&](const char* name) { return project().asset(assetId(name))->proxy; };
+        QVERIFY(proxy("uhd.mp4").isEmpty());
+        const auto changes = session().undoLabel();
+        c.actions.smoothPreview->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!proxy("uhd.mp4").isEmpty(), 20000);
+        QVERIFY(QFileInfo::exists(proxy("uhd.mp4")));
+        QVERIFY(proxy("red.mp4").isEmpty()); // small enough
+        QCOMPARE(session().undoLabel(), changes);
+        QVERIFY(!ProjectFile::toJson(project(), {}).contains("proxies"));
+        c.actions.smoothPreview->trigger();
+        QVERIFY(proxy("uhd.mp4").isEmpty());
+    }
+
     void removeSilentParts()
     {
         importAll({media("speech.wav"), media("red.mp4")});

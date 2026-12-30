@@ -36,6 +36,8 @@ class SourceCache {
 public:
     explicit SourceCache(const D3DDevice& device) : m_d3d(device) {}
 
+    /// Shows the small copies of videos that have one.
+    void setUseProxies(bool on) { m_useProxies = on; }
     /// Null when the media is missing or cannot be decoded; an error is then queued once per file.
     [[nodiscard]] const GpuPicture* media(const Project& p, const Clip& c, TimeUs sourceTime);
     [[nodiscard]] const GpuPicture* text(const TextStyle& style, QSizeF canvas, double scale, text::Moment moment = {});
@@ -82,6 +84,7 @@ private:
     QSet<QString> m_reported;
     QStringList m_errors;
     quint64 m_frame = 0;
+    bool m_useProxies = false;
 };
 
 } // namespace fw

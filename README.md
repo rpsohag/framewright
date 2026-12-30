@@ -114,7 +114,8 @@ to restore them on the next start.
   curve that has not been checked against reference footage.
 - Automatic export tries the encoders of NVIDIA, Intel and AMD graphics cards, then Media Foundation, then software. Only
   Intel and software have been tested on real hardware.
-- There is no proxy media. Several layers of 4K video may drop frames in the preview; exports are not affected.
+- Several layers of 4K video may drop frames in the preview. **View > Smooth preview of large videos** helps: it makes small
+  copies of videos larger than full HD in the background and shows those instead. Exports always use the original files.
 - The program is not code-signed, so Windows SmartScreen may warn when you run it on another computer.
 
 ## Where data is kept
@@ -126,6 +127,7 @@ to restore them on the next start.
 | Built-in sounds, made the first time you play or use one | `%LOCALAPPDATA%\Framewright\sounds` (about 100 MB if you use them all; can be deleted, and is made again when needed) |
 | Built-in stickers, made the first time you use one | `%LOCALAPPDATA%\Framewright\stickers` (can be deleted, and is made again when needed) |
 | Voice-over recordings | `Framewright` in your Music folder |
+| Small copies of large videos, if smooth preview is on | `%LOCALAPPDATA%\Framewright\proxies` (removed 30 days after their last use; can be deleted, and are made again when needed) |
 | Window layout and preferences | `HKEY_CURRENT_USER\Software\Framewright` |
 
 Your media files are never changed.

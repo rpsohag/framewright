@@ -33,6 +33,7 @@ struct MediaAsset {
     std::int64_t fileSize = 0;
     std::int64_t modified = 0;
     bool missing = false; ///< runtime state, not serialized
+    QString proxy;        ///< likewise: a small copy to show in the preview; empty for none
 
     [[nodiscard]] bool hasVideo() const { return kind != MediaKind::Audio; }
     bool operator==(const MediaAsset&) const = default;

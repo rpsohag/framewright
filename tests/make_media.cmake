@@ -19,6 +19,7 @@ make("blue_1000hz.mp4" -f lavfi -i "color=0x2040E0:s=1280x720:r=30:d=4,scale=out
     -i "sine=1000:r=44100:d=4" ${h264} -c:a aac)
 make("pattern_1080p.mp4" -f lavfi -i "testsrc2=s=1920x1080:r=30:d=6" -f lavfi -i "sine=330:r=48000:d=6" ${h264} -b:v 12M -c:a aac)
 make("vp9.webm" -f lavfi -i "testsrc2=s=640x360:r=25:d=2" -c:v libvpx-vp9 -b:v 500k -deadline realtime -cpu-used 8)
+make("uhd.mp4" -f lavfi -i "testsrc2=s=3840x2160:r=30:d=1" ${h264} -b:v 20M)
 make("rotated.mp4" -display_rotation 90 -i "${OUT}/red.mp4" -c copy)
 make("tone.wav" -f lavfi -i "sine=440:r=44100:d=5" -ac 1)
 make("tone.mp3" -f lavfi -i "sine=440:r=44100:d=3" -b:a 128k)

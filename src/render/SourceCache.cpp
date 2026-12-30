@@ -36,18 +36,20 @@ void SourceCache::reportOnce(const QString& path, const QString& message)
 SourceCache::Source& SourceCache::ensure(const Project&, const Clip& c, const MediaAsset& a, TimeUs sourceTime)
 {
     auto& s = m_sources[c.id];
-    if (s.path != a.path) {
+    const QString& wanted = m_useProxies && !a.proxy.isEmpty() ? a.proxy : a.path;
+    if (s.path != wanted) {
         s = Source{};
-        s.path = a.path;
+        s.path = wanted;
         m_reported.remove(a.path);
-        s.pending = std::async(std::launch::async, [path = a.path, kind = a.kind, device = m_d3d.software ? nullptr : m_d3d.device, sourceTime] {
+        s.pending = std::async(std::launch::async, [path = a.path, wanted, kind = a.kind, device = m_d3d.software ? nullptr : m_d3d.device, sourceTime] {
             Loaded r;
             if (kind == MediaKind::Image) {
                 // Premultiplied, or the colour of transparent pixels would show at the edges when scaling.
                 r.image = MediaProbe::loadImage(path, &r.error);
                 if (!r.image.isNull()) r.image = std::move(r.image).convertToFormat(QImage::Format_ARGB32_Premultiplied);
             } else {
-                r.decoder = VideoDecoder::open(path, device.Get(), &r.error);
+                if (wanted != path) r.decoder = VideoDecoder::open(wanted, device.Get(), &r.error);
+                if (!r.decoder) r.decoder = VideoDecoder::open(path, device.Get(), &r.error);
                 if (r.decoder) (void)r.decoder->frameAt(sourceTime); // have the first picture ready
             }
             return r;

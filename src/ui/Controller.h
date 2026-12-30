@@ -5,6 +5,7 @@
 #include "core/EditorSession.h"
 #include "core/LibraryStore.h"
 #include "media/MediaService.h"
+#include "media/ProxyService.h"
 #include "preview/PlaybackEngine.h"
 #include "preview/SoundPlayer.h"
 #include "sounds/SoundLibrary.h"
@@ -58,6 +59,7 @@ public:
     std::shared_ptr<LibraryStore> library;
     EditorSession session;
     MediaService media;
+    ProxyService proxies;
     PlaybackEngine engine;
     SoundLibrary sounds;
     SoundPlayer soundPlayer; ///< for listening to library sounds
@@ -73,6 +75,7 @@ public:
         QAction *addText, *addVideoTrack, *addAudioTrack;
         QAction *playPause, *previousFrame, *nextFrame, *back, *forward, *toStart, *toEnd;
         QAction *zoomIn, *zoomOut, *zoomFit; ///< connected by the timeline
+        QAction* smoothPreview;
         QAction *playFullScreen, *playerWindow; ///< connected by the main window
     } actions{};
 
@@ -166,6 +169,8 @@ signals:
 private:
     void createActions();
     void updateActions();
+    /// Asks for the small copies that are missing, or lets go of them if they are turned off.
+    void updateProxies();
     void onImported(const MediaAsset& asset);
     /// Sets each selected clip's volume so that its loudest moment is just below the maximum.
     void normalizeSelection();

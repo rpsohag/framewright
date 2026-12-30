@@ -308,6 +308,10 @@ PreviewPanel::PreviewPanel(Controller* c, QAction* importAction, QWidget* parent
     connect(mute, &QToolButton::clicked, this, [applyVolume] { applyVolume(true); });
 
     connect(&c->session, &EditorSession::projectChanged, this, &PreviewPanel::updateState);
+    connect(&c->proxies, &ProxyService::progressChanged, this, [this](int waiting, double current) {
+        m_work = !waiting ? QString() : QStringLiteral("   Preparing smooth preview: %1 %").arg(int(current * 100)) + (waiting > 1 ? QStringLiteral(" (%1 videos)").arg(waiting) : QString());
+        updateState();
+    });
     connect(&c->engine, &PlaybackEngine::positionChanged, this, &PreviewPanel::updateTime);
     updateState();
 }
@@ -345,7 +349,7 @@ void PreviewPanel::updateState()
     m_stack->setCurrentIndex(p.isEmpty() ? 1 : 0);
     const int g = std::gcd(p.width, p.height);
     const int w = p.width / g, h = p.height / g;
-    m_title->setText(QStringLiteral("%1 × %2%3   %4 fps").arg(p.width).arg(p.height).arg(w <= 32 && h <= 32 ? QStringLiteral("  (%1:%2)").arg(w).arg(h) : QString()).arg(p.fps.value(), 0, 'g', 4));
+    m_title->setText(QStringLiteral("%1 × %2%3   %4 fps").arg(p.width).arg(p.height).arg(w <= 32 && h <= 32 ? QStringLiteral("  (%1:%2)").arg(w).arg(h) : QString()).arg(p.fps.value(), 0, 'g', 4) + m_work);
     m_total->setText(formatTimecode(p.duration(), p.fps));
     updateTime(m_c->playhead());
 }

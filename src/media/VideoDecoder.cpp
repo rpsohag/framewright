@@ -192,6 +192,15 @@ const AVFrame* VideoDecoder::lookup(TimeUs t)
     return m_haveCurrent ? m_current.get() : nullptr;
 }
 
+const AVFrame* VideoDecoder::nextFrame(TimeUs* time)
+{
+    const AVFrame* f = nullptr;
+    if (!m_haveCurrent) f = frameAt(0);
+    else if (m_haveNext || decodeNext()) f = lookup(std::max(frameTime(m_next.get()), frameTime(m_current.get())));
+    if (f) *time = frameTime(f);
+    return f;
+}
+
 const AVFrame* VideoDecoder::frameAt(TimeUs t)
 {
     const AVFrame* f = lookup(t);
