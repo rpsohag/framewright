@@ -25,6 +25,7 @@ changed. All times are integer **microseconds**.
       "transform": { "x": 0, "y": 0, "scale": 1, "rotation": 0, "opacity": 1 },  // x, y: fraction of the canvas from its centre
       "crop": { "left": 0.1, "top": 0, "right": 0, "bottom": 0 },                 // optional; shares of the picture, opposite sides up to 0.95
       "key": { "on": true, "color": "#00b140", "range": 0.4, "softness": 0.8, "spill": 1 }, // optional; the colour that becomes transparent
+      "filter": { "id": "tealOrange", "amount": 1 },                               // optional; see below
       "adjust": { "brightness": 0, "contrast": 0, "saturation": 0 },             // -1 to 1
       "audio": { "volume": 1, "muted": false, "fadeIn": 0, "fadeOut": 0,          // volume 0 to 4
                  "balance": 0, "bass": 0, "voice": 0, "treble": 0,                // balance -1 to 1; the others -12 to 12 dB
@@ -51,6 +52,10 @@ Effect types: `grainyCrackle`, `oldTv`, `rgbShear`, `cameraWiggle`, `rocketAscen
 `bokehFlash`. Unknown types are left out when reading. Effects lie over the clips of a video track, but not over each
 other, and may go across cuts. Each is stored with the clip that it covers most of. An effect without a `duration` comes
 from an earlier build and is for the whole clip; only the first of those is read.
+
+Filters: `clear`, `vivid`, `soft`, `bright`, `tealOrange`, `goldenFilm`, `coolFilm`, `faded`, `matte`, `sunset`, `honey`,
+`rose`, `ice`, `sea`, `moonlight`, `matrix`, `neon`, `bleak`, `mono`, `noir`, `silver`, `sepia`. A LUT file has a `path` that
+ends in `.cube`, and a `relativePath` like assets, instead of an `id`. If it is missing, the clip is shown without it.
 
 Transitions may lie anywhere over the clips of a video track, but not over each other. One that touches a cut is stored
 with the clip after the cut and has an `offset` of 0 or less; it blends the clip before the cut into the clip after it.

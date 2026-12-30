@@ -3,13 +3,18 @@
 #include "core/Log.h"
 #include "core/ProjectFile.h"
 #include "media/MediaProbe.h"
+#include "render/ColorTable.h"
 #include "ui/Theme.h"
 
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QApplication>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QSettings>
+#include <QStandardPaths>
 #include <cmath>
 
 namespace fw {
@@ -660,6 +665,64 @@ void Controller::setEffectType(const QString& effectId, EffectType type)
     const QString id = effectId; // the edit replaces the project it may come from
     session.edit("Effect", [&](Project& p) { return ops::setEffectType(p, id, type); });
     session.selectBlock(id);
+}
+
+void Controller::applyFilter(const QString& filter)
+{
+    QStringList targets = effectTargets();
+    targets.removeIf([&](const QString& id) { return session.project().clip(id)->type != ClipType::Media; });
+    if (targets.isEmpty())
+        emit notify(Level::Info, session.project().isEmpty() ? "Put a video or picture on the timeline first. A filter changes the colours of a clip."
+                                 : session.selection().isEmpty() ? "Move the playhead over a clip, or drag the filter to one."
+                                                                 : "Filters change the colours of videos and pictures. Select one on a track that is not locked.");
+    else setFilter(targets, filter);
+}
+
+void Controller::setFilter(const QStringList& clipIds, const QString& filter)
+{
+    session.edit(filter.isEmpty() ? "Remove filter" : "Filter", [&](Project& p) {
+        bool changed = false;
+        for (const auto& id : clipIds) {
+            auto* c = p.clip(id);
+            if (!c || c->type != ClipType::Media || p.tracks[p.trackIndexOfClip(id)].locked || c->filter == filter) continue;
+            if (c->filter.isEmpty() || filter.isEmpty()) c->filterAmount = 1;
+            c->filter = filter;
+            changed = true;
+        }
+        return changed;
+    });
+    // So that the change can be seen, and its strength set.
+    if (session.selection().isEmpty() && clipIds.size() == 1 && !filter.isEmpty()) session.select({clipIds.first()});
+}
+
+void Controller::chooseFilterFile()
+{
+    const QString folder = QSettings().value("filters/folder", QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)).toString();
+    const QString file = QFileDialog::getOpenFileName(QApplication::activeWindow(), "Import LUT", folder, "LUT files (*.cube)");
+    if (file.isEmpty()) return;
+    QSettings().setValue("filters/folder", QFileInfo(file).absolutePath());
+    applyFilterFile(file);
+}
+
+void Controller::applyFilterFile(const QString& path)
+{
+    QString error;
+    if (!ColorTable::load(path, &error)) {
+        emit notify(Level::Error, QStringLiteral("%1 cannot be used. %2").arg(QFileInfo(path).fileName(), error).toHtmlEscaped());
+        return;
+    }
+    auto recent = recentFilterFiles();
+    recent.removeAll(path);
+    recent.prepend(path);
+    QSettings().setValue("filters/files", QStringList(recent.mid(0, 8)));
+    applyFilter(path);
+}
+
+QStringList Controller::recentFilterFiles()
+{
+    auto files = QSettings().value("filters/files").toStringList();
+    files.removeIf([](const QString& f) { return !isFilterFile(f) || !QFileInfo::exists(f); });
+    return files;
 }
 
 void Controller::applyTransition(TransitionType type)

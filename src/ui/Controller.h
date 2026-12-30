@@ -33,6 +33,7 @@ inline const QString kCaption = QStringLiteral("application/x-framewright-captio
 inline const QString kTransition = QStringLiteral("application/x-framewright-transition"); // TransitionType as int
 inline const QString kSound = QStringLiteral("application/x-framewright-sound");           // SoundLibrary id
 inline const QString kEffect = QStringLiteral("application/x-framewright-effect");         // EffectType as int
+inline const QString kFilter = QStringLiteral("application/x-framewright-filter");         // index in filterInfos()
 inline const QString kSticker = QStringLiteral("application/x-framewright-sticker");       // StickerLibrary id
 } // namespace mime
 
@@ -94,6 +95,15 @@ public:
     /// Adds one at a given time on a track, or changes the one that is there.
     void placeEffect(EffectType type, int trackIndex, TimeUs start);
     void setEffectType(const QString& id, EffectType type);
+
+    /// Changes the colours of the selected clips, or of the one at the playhead. An empty filter removes it.
+    void applyFilter(const QString& filter);
+    void setFilter(const QStringList& clipIds, const QString& filter);
+    /// Asks for a LUT file and applies it.
+    void chooseFilterFile();
+    /// Applies it if it can be used, and remembers it.
+    void applyFilterFile(const QString& path);
+    [[nodiscard]] static QStringList recentFilterFiles();
 
     [[nodiscard]] static const QList<TextPreset>& textPresets();
     void addTextClip(int preset, const std::optional<Placement>& where = std::nullopt);

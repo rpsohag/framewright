@@ -113,6 +113,11 @@ int main(int argc, char** argv)
     c.placeEffect(EffectType::HeartDrift, c.session.project().trackIndexOfClip(clipOf(0)), kSecond / 2);
     QTest::qWait(3000); // the previews are made on first use
     shoot(w, out + "3c-effects.png");
+    w.findChild<SidePanel*>()->showPage(SidePanel::Filters);
+    c.session.select({clipOf(0)});
+    c.applyFilter("tealOrange");
+    shoot(w, out + "3e-filters.png");
+    c.applyFilter({});
     w.findChild<SidePanel*>()->showPage(SidePanel::Captions);
     c.engine.seek(7 * kSecond);
     c.addCaptions(captionsFromText("Today I will show you something new\nFollow along with me", 7 * kSecond));

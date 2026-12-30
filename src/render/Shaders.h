@@ -16,9 +16,11 @@ cbuffer Params : register(b0)
     int4   mode;      // x: 0 straight BGRA, 1 premultiplied BGRA, 2 YUV; y: 0 SDR, 1 PQ, 2 HLG; z: transition type
     float4 key;       // colour to make transparent; w: 0 none, 1 a colour, 2 a grey, black or white
     float4 keying;    // range, softness, spill
+    float4 look;      // strength of the filter, entries along each side of its table
 };
 Texture2D tex0 : register(t0);
 Texture2D tex1 : register(t1);
+Texture3D table : register(t2);
 SamplerState samp : register(s0);
 
 struct VS { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
@@ -93,6 +95,10 @@ float4 psLayer(VS i) : SV_Target
     c.rgb += adjust.x * 0.5;
     c.rgb = (c.rgb - 0.5) * (adjust.y >= 0 ? 1 + adjust.y * 1.5 : 1 + adjust.y * 0.9) + 0.5;
     c.rgb = lerp(luma(c.rgb).xxx, c.rgb, 1 + adjust.z);
+    if (look.x > 0) {
+        c.rgb = saturate(c.rgb);
+        c.rgb = lerp(c.rgb, table.SampleLevel(samp, (c.rgb * (look.y - 1) + 0.5) / look.y, 0).rgb, look.x);
+    }
     c.a *= adjust.w;
     return float4(saturate(c.rgb) * c.a, c.a);
 }

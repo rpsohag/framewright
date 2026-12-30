@@ -164,12 +164,19 @@ void PreviewSurface::mouseDoubleClickEvent(QMouseEvent*)
 
 void PreviewSurface::dragEnterEvent(QDragEnterEvent* e)
 {
-    if (e->mimeData()->hasFormat(mime::kSticker) || e->mimeData()->hasFormat(mime::kEffect) || e->mimeData()->hasFormat(mime::kCaption)) e->acceptProposedAction();
+    if (e->mimeData()->hasFormat(mime::kFilter) || e->mimeData()->hasFormat(mime::kSticker) || e->mimeData()->hasFormat(mime::kEffect) || e->mimeData()->hasFormat(mime::kCaption)) e->acceptProposedAction();
     else e->ignore(); // files are for the window
 }
 
 void PreviewSurface::dropEvent(QDropEvent* e)
 {
+    if (e->mimeData()->hasFormat(mime::kFilter)) {
+        e->acceptProposedAction();
+        const QString filter = filterInfos().value(e->mimeData()->data(mime::kFilter).toInt()).id;
+        if (const auto* c = clipAt(e->position())) m_c->setFilter({c->id}, filter);
+        else m_c->applyFilter(filter);
+        return;
+    }
     if (e->mimeData()->hasFormat(mime::kEffect)) {
         e->acceptProposedAction();
         const auto type = EffectType(e->mimeData()->data(mime::kEffect).toInt());

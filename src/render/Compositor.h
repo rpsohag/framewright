@@ -38,7 +38,7 @@ public:
 
     [[nodiscard]] const D3DDevice& device() const { return m_d3d; }
     /// Problems opening or decoding media since the last call, already worded for users.
-    [[nodiscard]] QStringList takeErrors() { return m_sources->takeErrors(); }
+    [[nodiscard]] QStringList takeErrors() { return std::exchange(m_errors, {}) + m_sources->takeErrors(); }
 
 private:
     struct Params;
@@ -48,7 +48,7 @@ private:
     bool init(QString* error);
     void drawClip(const Project& p, const Clip& c, TimeUs t, const Block& effect, const RenderTarget& out);
     void drawQuad(ID3D11RenderTargetView* rtv, int w, int h, const Vertex (&v)[4], const Params& params, ID3D11PixelShader* ps,
-                  ID3D11ShaderResourceView* t0, ID3D11ShaderResourceView* t1, bool blend);
+                  ID3D11ShaderResourceView* t0, ID3D11ShaderResourceView* t1, bool blend, ID3D11ShaderResourceView* table = nullptr);
     void blendTransition(TransitionType type, double progress, ID3D11ShaderResourceView* from, ID3D11ShaderResourceView* to, const RenderTarget& out);
     void ensureLayers(int w, int h);
     /// A picture without and with an effect.
@@ -73,6 +73,13 @@ private:
     RenderTarget m_layerA, m_layerB;
     std::vector<EffectLayers> m_effectLayers; ///< by size
     std::uint64_t m_effectUse = 0;
+    struct FilterTable {
+        ComPtr<ID3D11ShaderResourceView> srv; ///< null: did not work
+        int size = 0;
+    };
+    [[nodiscard]] const FilterTable& filterTable(const QString& filter);
+    std::map<QString, FilterTable> m_filters;
+    QStringList m_errors;
     std::map<EffectType, ComPtr<ID3D11PixelShader>> m_effects; ///< null: did not work
 };
 

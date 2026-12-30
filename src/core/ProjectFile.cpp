@@ -96,7 +96,21 @@ MediaAsset assetFromJson(const QJsonObject& o, const QDir* base)
     return a;
 }
 
-QJsonObject clipToJson(const Clip& c)
+/// Files are stored like those of assets, so that a project folder can be moved.
+QJsonObject filterToJson(const Clip& c, const QDir* base)
+{
+    QJsonObject o{{"amount", c.filterAmount}};
+    if (!isFilterFile(c.filter)) {
+        o["id"] = c.filter;
+        return o;
+    }
+    o["path"] = c.filter;
+    if (base)
+        if (const QString rel = base->relativeFilePath(c.filter); !QDir::isAbsolutePath(rel)) o["relativePath"] = rel;
+    return o;
+}
+
+QJsonObject clipToJson(const Clip& c, const QDir* base)
 {
     QJsonObject o{{"id", c.id},
                   {"type", c.type == ClipType::Text ? "text" : "media"},
@@ -109,6 +123,7 @@ QJsonObject clipToJson(const Clip& c)
         o["adjust"] = QJsonObject{{"brightness", c.brightness}, {"contrast", c.contrast}, {"saturation", c.saturation}};
         if (c.cropLeft > 0 || c.cropTop > 0 || c.cropRight > 0 || c.cropBottom > 0)
             o["crop"] = QJsonObject{{"left", c.cropLeft}, {"top", c.cropTop}, {"right", c.cropRight}, {"bottom", c.cropBottom}};
+        if (!c.filter.isEmpty()) o["filter"] = filterToJson(c, base);
         if (c.key != ChromaKey())
             o["key"] = QJsonObject{{"on", c.key.on}, {"color", c.key.color.name()}, {"range", c.key.range}, {"softness", c.key.softness}, {"spill", c.key.spill}};
         o["audio"] = QJsonObject{{"volume", c.volume}, {"muted", c.muted}, {"fadeIn", qint64(c.fadeIn)}, {"fadeOut", qint64(c.fadeOut)},
@@ -137,7 +152,7 @@ QJsonObject clipToJson(const Clip& c)
     return o;
 }
 
-Clip clipFromJson(const QJsonObject& o)
+Clip clipFromJson(const QJsonObject& o, const QDir* base)
 {
     Clip c;
     c.id = o["id"].toString();
@@ -163,6 +178,14 @@ Clip clipFromJson(const QJsonObject& o)
     c.key.range = readNumber(key, "range", c.key.range, 0, 1);
     c.key.softness = readNumber(key, "softness", c.key.softness, 0, 1);
     c.key.spill = readNumber(key, "spill", c.key.spill, 0, 1);
+    const auto filter = o["filter"].toObject();
+    c.filter = filter["id"].toString();
+    if (const QString path = filter["path"].toString(); isFilterFile(path)) {
+        c.filter = path;
+        const QString moved = base && filter.contains("relativePath") ? QDir::cleanPath(base->absoluteFilePath(filter["relativePath"].toString())) : QString();
+        if (!QFileInfo::exists(path) && isFilterFile(moved) && QFileInfo::exists(moved)) c.filter = moved;
+    }
+    c.filterAmount = readNumber(filter, "amount", 1, 0, 1);
     const auto adj = o["adjust"].toObject();
     c.brightness = readNumber(adj, "brightness", 0, -1, 1);
     c.contrast = readNumber(adj, "contrast", 0, -1, 1);
@@ -246,7 +269,7 @@ QByteArray ProjectFile::toJson(const Project& p, const QString& projectPath)
     for (const auto& a : p.assets) assets.append(assetToJson(a, basePtr));
     for (const auto& t : p.tracks) {
         QJsonArray clips;
-        for (const auto& c : t.clips) clips.append(clipToJson(c));
+        for (const auto& c : t.clips) clips.append(clipToJson(c, basePtr));
         tracks.append(QJsonObject{{"id", t.id}, {"kind", t.kind == TrackKind::Video ? "video" : "audio"}, {"muted", t.muted},
                                   {"hidden", t.hidden}, {"locked", t.locked}, {"clips", clips}});
     }
@@ -305,7 +328,7 @@ std::optional<Project> ProjectFile::fromJson(const QByteArray& json, const QStri
         t.hidden = o["hidden"].toBool();
         t.locked = o["locked"].toBool();
         QList<Clip> clips;
-        for (const auto cv : o["clips"].toArray()) clips.append(clipFromJson(cv.toObject()));
+        for (const auto cv : o["clips"].toArray()) clips.append(clipFromJson(cv.toObject(), basePtr));
         std::stable_sort(clips.begin(), clips.end(), [](const Clip& a, const Clip& b) { return a.start < b.start; });
         // The rest of the program relies on unique ids and non-overlapping clips; enforce it on hand-edited files.
         for (auto& c : clips) {

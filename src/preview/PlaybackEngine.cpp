@@ -171,6 +171,7 @@ static QColor sampledColor(Compositor& compositor, const Project& project, const
     c.transitions.clear();
     c.effects.clear();
     c.key.on = false;
+    c.filter.clear();
     c.opacity = 1;
     c.brightness = c.contrast = c.saturation = 0;
     if (!at) {

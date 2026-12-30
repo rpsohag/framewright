@@ -40,6 +40,7 @@ private:
     void buildCrop();
     void buildKey();
     void buildAdjust();
+    void refreshFilter(const Clip& c);
     void buildEffects();
     void refreshEffect(const Block& b);
     void buildAudio();
@@ -82,6 +83,8 @@ private:
     ColorButton* m_keyColor;
     QToolButton* m_keyPick;
     SliderRow *m_keyRange, *m_keySoftness, *m_keySpill;
+    CalmComboBox* m_filter;
+    SliderRow* m_filterAmount;
     SliderRow *m_brightness, *m_contrast, *m_saturation;
     SliderRow *m_volume, *m_fadeIn, *m_fadeOut, *m_balance, *m_bass, *m_voice, *m_treble, *m_denoise;
     QCheckBox *m_mute, *m_duck;

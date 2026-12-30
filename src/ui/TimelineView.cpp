@@ -1048,6 +1048,15 @@ std::optional<TimelineView::DropGhost> TimelineView::ghostFor(const QMimeData* m
     } else if (m->hasFormat(mime::kSticker)) {
         if (!StickerLibrary::find(QString::fromUtf8(m->data(mime::kSticker)))) return std::nullopt;
         g.duration = ops::kDefaultStillDuration;
+    } else if (m->hasFormat(mime::kFilter)) {
+        const Hit h = hitTest(pos);
+        const auto* c = project().clip(h.clip);
+        if (!c || c->type != ClipType::Media || project().tracks[h.track].kind != TrackKind::Video || project().tracks[h.track].locked) return std::nullopt;
+        g.replaces = c->id;
+        g.track = h.track;
+        g.start = c->start;
+        g.duration = c->duration;
+        return g;
     } else if (m->hasFormat(mime::kText)) {
         g.duration = 3 * kSecond;
     } else if (m->hasFormat(mime::kCaption)) {
@@ -1094,7 +1103,7 @@ void TimelineView::dragMoveEvent(QDragMoveEvent* e)
     viewport()->update();
     e->setDropAction(Qt::CopyAction);
     // Stay in the drag over places that do not accept it, so moving on to a valid clip works.
-    e->setAccepted(m_ghost.has_value() || e->mimeData()->hasFormat(mime::kTransition) || e->mimeData()->hasFormat(mime::kEffect));
+    e->setAccepted(m_ghost.has_value() || e->mimeData()->hasFormat(mime::kTransition) || e->mimeData()->hasFormat(mime::kEffect) || e->mimeData()->hasFormat(mime::kFilter));
 }
 
 void TimelineView::dragLeaveEvent(QDragLeaveEvent*)
@@ -1125,7 +1134,9 @@ void TimelineView::dropEvent(QDropEvent* e)
         return;
     }
     const Controller::Placement where{.trackId = g->track >= 0 ? project().tracks[g->track].id : QString(), .start = g->start};
-    if (m->hasFormat(mime::kText)) {
+    if (m->hasFormat(mime::kFilter)) {
+        m_c->setFilter({g->replaces}, filterInfos().value(m->data(mime::kFilter).toInt()).id);
+    } else if (m->hasFormat(mime::kText)) {
         m_c->addTextClip(m->data(mime::kText).toInt(), where);
     } else if (m->hasFormat(mime::kCaption)) {
         const int style = m->data(mime::kCaption).toInt();

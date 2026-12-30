@@ -5,6 +5,7 @@ add_library(fw_ui STATIC
     Controller.cpp Controller.h
     EffectPage.cpp EffectPage.h
     ExportDialog.cpp ExportDialog.h
+    FilterPage.cpp FilterPage.h
     FlowBox.h
     Inspector.cpp Inspector.h
     MainWindow.cpp MainWindow.h

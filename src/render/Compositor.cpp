@@ -2,6 +2,7 @@
 
 #include "core/Log.h"
 #include "render/ClipLayout.h"
+#include "render/ColorTable.h"
 #include "render/EffectShaders.h"
 #include "render/Shaders.h"
 #include "timeline/EditOps.h"
@@ -25,6 +26,7 @@ struct Compositor::Params {
     int mode[4] = {0, 0, 0, 0};
     float key[4] = {0, 0, 0, 0};
     float keying[4] = {0, 0, 0, 0};
+    float look[4] = {0, 0, 0, 0};
 };
 
 namespace {
@@ -145,7 +147,7 @@ bool Compositor::init(QString* error)
 }
 
 void Compositor::drawQuad(ID3D11RenderTargetView* rtv, int w, int h, const Vertex (&v)[4], const Params& params, ID3D11PixelShader* ps,
-                          ID3D11ShaderResourceView* t0, ID3D11ShaderResourceView* t1, bool blend)
+                          ID3D11ShaderResourceView* t0, ID3D11ShaderResourceView* t1, bool blend, ID3D11ShaderResourceView* table)
 {
     auto* ctx = m_d3d.context.Get();
     D3D11_MAPPED_SUBRESOURCE m{};
@@ -158,7 +160,7 @@ void Compositor::drawQuad(ID3D11RenderTargetView* rtv, int w, int h, const Verte
 
     const UINT stride = sizeof(Vertex), offset = 0;
     const D3D11_VIEWPORT vp{0, 0, float(w), float(h), 0, 1};
-    ID3D11ShaderResourceView* const srvs[] = {t0, t1};
+    ID3D11ShaderResourceView* const srvs[] = {t0, t1, table};
     ctx->IASetInputLayout(m_layout.Get());
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     ctx->IASetVertexBuffers(0, 1, m_vertices.GetAddressOf(), &stride, &offset);
@@ -170,7 +172,7 @@ void Compositor::drawQuad(ID3D11RenderTargetView* rtv, int w, int h, const Verte
     ctx->PSSetShader(ps, nullptr, 0);
     ctx->PSSetConstantBuffers(0, 1, m_params.GetAddressOf());
     ctx->PSSetSamplers(0, 1, m_sampler.GetAddressOf());
-    ctx->PSSetShaderResources(0, 2, srvs);
+    ctx->PSSetShaderResources(0, 3, srvs);
     ctx->Draw(4, 0);
     // A texture still bound for reading cannot be a render target in the next pass.
     ID3D11ShaderResourceView* const none[] = {nullptr, nullptr};
@@ -234,10 +236,39 @@ const RenderTarget& Compositor::applyEffect(const Effect& effect, double seconds
     return layers.b;
 }
 
+const Compositor::FilterTable& Compositor::filterTable(const QString& filter)
+{
+    const auto [it, fresh] = m_filters.try_emplace(filter);
+    if (!fresh) return it->second;
+    QString error;
+    const auto table = ColorTable::load(filter, &error);
+    if (!table) {
+        qCWarning(lcRender) << "Filter" << filter << error;
+        m_errors.append(isFilterFile(filter) ? QStringLiteral("The LUT file %1 cannot be used, so its colours are not shown. %2").arg(QFileInfo(filter).fileName(), error) : error);
+        return it->second;
+    }
+    std::vector<std::uint16_t> texels;
+    texels.reserve(table.colors.size() * 4);
+    for (const auto& c : table.colors) {
+        for (const float v : c) texels.push_back(std::uint16_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535)));
+        texels.push_back(65535);
+    }
+    const UINT n = UINT(table.size);
+    const CD3D11_TEXTURE3D_DESC desc(DXGI_FORMAT_R16G16B16A16_UNORM, n, n, n, 1, D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE);
+    const D3D11_SUBRESOURCE_DATA data{texels.data(), n * 8, n * n * 8};
+    ComPtr<ID3D11Texture3D> texture;
+    HRESULT hr = m_d3d.device->CreateTexture3D(&desc, &data, &texture);
+    if (SUCCEEDED(hr)) hr = m_d3d.device->CreateShaderResourceView(texture.Get(), nullptr, &it->second.srv);
+    if (FAILED(hr)) qCWarning(lcRender) << "Filter texture" << hresultString(hr);
+    it->second.size = table.size;
+    return it->second;
+}
+
 void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block& effect, const RenderTarget& out)
 {
     const QSizeF canvas(out.width, out.height);
     const GpuPicture* pic = nullptr;
+    ID3D11ShaderResourceView* table = nullptr;
     bool offline = false;
     QRectF area = contentRect(p, c, canvas);
     QRectF part(c.cropLeft, c.cropTop, 1 - c.cropLeft - c.cropRight, 1 - c.cropTop - c.cropBottom); // of the picture
@@ -251,6 +282,12 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block
             params.adjust[0] = float(c.brightness);
             params.adjust[1] = float(c.contrast);
             params.adjust[2] = float(c.saturation);
+            if (!c.filter.isEmpty() && c.filterAmount > 0) {
+                const auto& f = filterTable(c.filter);
+                table = f.srv.Get();
+                params.look[0] = table ? float(c.filterAmount) : 0;
+                params.look[1] = float(f.size);
+            }
             if (c.key.on) {
                 const auto& k = c.key.color;
                 const auto [low, high] = std::minmax({k.redF(), k.greenF(), k.blueF()});
@@ -309,14 +346,14 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block
                 full[i] = {i % 2 ? 1.0f : -1.0f, i / 2 ? -1.0f : 1.0f, s, u};
             }
             params.adjust[3] = 1;
-            drawQuad(layers->a.rtv.Get(), w, h, full, params, m_psLayer.Get(), picture, chroma, false);
+            drawQuad(layers->a.rtv.Get(), w, h, full, params, m_psLayer.Get(), picture, chroma, false, table);
             const auto& done = applyEffect(*effect.effect, double(t - effect.start) / kSecond, *layers);
             m_d3d.context->GenerateMips(done.srv.Get());
             params = {};
             params.adjust[3] = opacity;
             params.mode[0] = int(GpuPicture::Kind::Premultiplied);
             picture = done.srv.Get();
-            chroma = nullptr;
+            chroma = table = nullptr;
             rotation = 0;
             part = {0, 0, 1, 1};
         }
@@ -327,7 +364,7 @@ void Compositor::drawClip(const Project& p, const Clip& c, TimeUs t, const Block
         const auto [s, u] = textureAt(i);
         v[i] = {float(pt.x() / out.width * 2 - 1), float(1 - pt.y() / out.height * 2), s, u};
     }
-    drawQuad(out.rtv.Get(), out.width, out.height, v, params, m_psLayer.Get(), picture, chroma, true);
+    drawQuad(out.rtv.Get(), out.width, out.height, v, params, m_psLayer.Get(), picture, chroma, true, table);
 }
 
 void Compositor::render(const Project& p, TimeUs t, const RenderTarget& out)

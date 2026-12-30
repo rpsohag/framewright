@@ -1,6 +1,6 @@
 # Framewright
 
-A video editor for Windows with a media bin, live preview, multitrack timeline, picture effects, built-in
+A video editor for Windows with a media bin, live preview, multitrack timeline, picture effects, colour filters, built-in
 music, sound effects, stickers and caption styles, and MP4 export.
 Written in C++20 with Qt 6 Widgets, FFmpeg and Direct3D 11. Everything stays on your computer.
 
@@ -69,17 +69,20 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    drag a block to move it and its edges to make it longer or shorter, also across cuts. Select it to change its kind,
    strength and length on the right; Delete removes it. Each track has room for one effect at a time. Clicking or dropping
    another one in the same place changes its kind.
-9. Open **Captions** for 27 styles in 6 categories: basic, word by word, bold and social, glow, playful and elegant. Click one
+9. Open **Filters** for 22 ready-made looks: natural, film, warm and cool, mood, black and white. Click one to give it to the
+   selected clips or the one at the playhead, or drag it to a clip; click it again to remove it. **Import LUT** uses the
+   colours from a .cube file. The strength is on the right, with brightness, contrast and saturation.
+10. Open **Captions** for 27 styles in 6 categories: basic, word by word, bold and social, glow, playful and elegant. Click one
    to add a caption at the playhead and type its words on the right, or drag it to the timeline or the picture. In the
    word-by-word styles the words light up, appear or change one after another, sharing the time of the caption. For many
    captions at once, **Paste text** makes one for each line you write, and **Import SRT** reads subtitle files (SRT and VTT).
    **Export SRT** saves them as a subtitle file, for example for YouTube; the export window can do the same next to the video.
    With captions selected, a click on another style changes them and keeps the words. Outline, glow, animation and colours
    are on the right, and **Apply to all captions** gives the others the same look and place.
-10. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
+11. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
    Shift+F11 opens it in a separate window, for example on a second monitor, while you keep editing. Double-click the video
    or press F11 there to switch between window and full screen. The picture always keeps its shape.
-11. Press **Export** (Ctrl+E).
+12. Press **Export** (Ctrl+E).
 
 | Key | Action | Key | Action |
 |---|---|---|---|

@@ -46,6 +46,7 @@ add_library(fw_core STATIC
     src/core/Autosave.cpp src/core/Autosave.h
     src/core/Captions.cpp src/core/Captions.h
     src/core/Effects.cpp src/core/Effects.h
+    src/core/Filters.cpp src/core/Filters.h
     src/core/EditorSession.cpp src/core/EditorSession.h
     src/core/LibraryStore.cpp src/core/LibraryStore.h
     src/core/Log.cpp src/core/Log.h
@@ -84,6 +85,7 @@ add_library(fw_engine STATIC
     src/render/AudioMixer.cpp src/render/AudioMixer.h
     src/render/CaptionPreviews.cpp src/render/CaptionPreviews.h
     src/render/ClipLayout.cpp src/render/ClipLayout.h
+    src/render/ColorTable.cpp src/render/ColorTable.h
     src/render/Compositor.cpp src/render/Compositor.h
     src/render/TransitionPreviews.cpp src/render/TransitionPreviews.h
     src/render/D3D.cpp src/render/D3D.h

@@ -6,6 +6,7 @@
 #include "ui/CaptionPage.h"
 #include "ui/Controller.h"
 #include "ui/EffectPage.h"
+#include "ui/FilterPage.h"
 #include "ui/MediaBin.h"
 #include "ui/PresetTile.h"
 #include "ui/StickerPage.h"
@@ -78,12 +79,13 @@ SidePanel::SidePanel(Controller* c, QAction* importAction, QWidget* parent) : QF
     m_pages->addWidget(new AudioPage(c, importAction));
     m_pages->addWidget(new StickerPage(c));
     m_pages->addWidget(new EffectPage(c));
+    m_pages->addWidget(new FilterPage(c));
     m_pages->addWidget(createTextPage(c));
     m_pages->addWidget(new CaptionPage(c));
     m_pages->addWidget(createTransitionPage(c));
     auto* group = m_group = new QButtonGroup(this);
     const std::tuple<const char*, const char*, const char*> tabs[] = {{"media", "Media", "Imported files"}, {"audio", "Audio", "Music and sound effects"}, {"sticker", "Stickers", "Stickers to put on the video"},
-                                                                      {"effect", "Effects", "Effects to put over the clips"},
+                                                                      {"effect", "Effects", "Effects to put over the clips"}, {"filter", "Filters", "Looks for the colours of clips"},
                                                                       {"text", "Text", "Text overlays"}, {"caption", "Captions", "Captions for what is said"}, {"transition", "Transitions", "Transitions between clips"}};
     int index = 0;
     for (const auto& [icon, name, tip] : tabs) {
@@ -95,7 +97,7 @@ SidePanel::SidePanel(Controller* c, QAction* importAction, QWidget* parent) : QF
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         b->setCheckable(true);
         b->setFixedWidth(64);
-        b->setMinimumHeight(43); // closer together in a low window
+        b->setMinimumHeight(38); // closer together in a low window
         b->setMaximumHeight(50);
         b->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
         b->setFocusPolicy(Qt::TabFocus);

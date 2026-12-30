@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Effects.h"
+#include "core/Filters.h"
 #include "core/Types.h"
 
 #include <QColor>
@@ -131,6 +132,8 @@ struct Clip {
     double brightness = 0; ///< -1..1
     double contrast = 0;   ///< -1..1
     double saturation = 0; ///< -1..1
+    QString filter;        ///< a built-in one or a LUT file, see Filters.h; empty for none
+    double filterAmount = 1; ///< 0..1
 
     // Audio
     double volume = 1; ///< linear gain, 0..kMaxVolume

@@ -372,10 +372,55 @@ void Inspector::buildKey()
 void Inspector::buildAdjust()
 {
     auto* l = section("Colour", &m_adjustBox);
+    auto* row = new QHBoxLayout;
+    row->setSpacing(4);
+    auto* name = new QLabel("Filter");
+    name->setObjectName("dim");
+    name->setFixedWidth(68);
+    row->addWidget(name);
+    m_filter = new CalmComboBox;
+    m_filter->setObjectName("filterType");
+    m_filter->setAccessibleName("Filter");
+    m_filter->setMaxVisibleItems(18);
+    m_filter->setMinimumWidth(60);
+    m_filter->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    connect(m_filter, &QComboBox::activated, this, [this](int row) {
+        const auto value = m_filter->itemData(row);
+        if (value.isNull()) {
+            if (const auto* c = m_c->selectedClip()) refreshFilter(*c); // in case nothing is chosen
+            m_c->chooseFilterFile();
+        } else if (const auto* c = m_c->selectedClip()) m_c->setFilter({c->id}, value.toString());
+    });
+    row->addWidget(m_filter, 1);
+    l->addLayout(row);
+    m_filterAmount = bind(new SliderRow("Strength", {0, 100, 1, 100, 0, "%"}), "Filter strength", [](Clip& c, double v) { c.filterAmount = v / 100; });
+    m_filterAmount->setObjectName("filterAmount");
+    l->addWidget(m_filterAmount);
     m_brightness = bind(new SliderRow("Brightness", {-100, 100, 1, 0}), "Brightness", [](Clip& c, double v) { c.brightness = v / 100; });
     m_contrast = bind(new SliderRow("Contrast", {-100, 100, 1, 0}), "Contrast", [](Clip& c, double v) { c.contrast = v / 100; });
     m_saturation = bind(new SliderRow("Saturation", {-100, 100, 1, 0}), "Saturation", [](Clip& c, double v) { c.saturation = v / 100; });
     for (auto* r : {m_brightness, m_contrast, m_saturation}) l->addWidget(r);
+}
+
+void Inspector::refreshFilter(const Clip& c)
+{
+    // Built again each time, because files come and go.
+    const QSignalBlocker block(m_filter);
+    m_filter->clear();
+    m_filter->addItem("None", QString());
+    QString category;
+    for (const auto& info : filterInfos()) {
+        if (std::exchange(category, info.category) != info.category) m_filter->insertSeparator(m_filter->count());
+        m_filter->addItem(info.name, info.id);
+    }
+    m_filter->insertSeparator(m_filter->count());
+    auto files = Controller::recentFilterFiles();
+    if (isFilterFile(c.filter) && !files.contains(c.filter)) files.prepend(c.filter);
+    for (const auto& f : files) m_filter->addItem(filterName(f), f);
+    m_filter->addItem(QString::fromUtf8("Import LUT…"));
+    m_filter->setCurrentIndex(std::max(0, m_filter->findData(c.filter)));
+    m_filterAmount->setVisible(!c.filter.isEmpty());
+    m_filterAmount->setValue(c.filterAmount * 100);
 }
 
 void Inspector::buildEffects()
@@ -668,6 +713,7 @@ void Inspector::refresh()
     m_rotation->setValue(c->rotation);
     m_opacity->setValue(c->opacity * 100);
     for (const auto& [row, value] : {std::pair{m_crop[0], c->cropLeft}, {m_crop[1], c->cropTop}, {m_crop[2], c->cropRight}, {m_crop[3], c->cropBottom}}) row->setValue(value * 100);
+    if (visual && !text) refreshFilter(*c);
     m_key->setChecked(c->key.on);
     m_keyDetails->setVisible(c->key.on);
     m_keyColor->setColor(c->key.color);

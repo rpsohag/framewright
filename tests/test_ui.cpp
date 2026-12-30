@@ -13,6 +13,7 @@
 #include "ui/Widgets.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QDropEvent>
 #include <QFileInfo>
@@ -740,6 +741,70 @@ private slots:
         QCOMPARE(clip().bass, 0.0);
         QCOMPARE(clip().fadeOut, 0);
         QVERIFY(!clip().duck);
+    }
+
+    void filters()
+    {
+        importAll({media("pattern_1080p.mp4"), media("tone.mp3")});
+        auto& c = m_window->controller();
+        auto* side = m_window->findChild<SidePanel*>();
+        side->showPage(SidePanel::Filters);
+        const auto tile = [&](const char* id) { return static_cast<PresetTile*>(m_window->findChild<QAbstractButton*>(QStringLiteral("filter-") + id)); };
+        QSignalSpy notes(&c, &Controller::notify);
+        tile("noir")->click(); // nothing to put it on yet
+        QCOMPARE(notes.size(), 1);
+        c.addAssetsToTimeline({project().assets[0].id});
+        const QString id = project().tracks[0].clips[0].id;
+        const auto clip = [&] { return *project().clip(id); };
+        c.session.select({});
+        c.engine.seek(0);
+
+        // A click gives it to the clip at the playhead, another one takes it away.
+        tile("noir")->click();
+        QCOMPARE(clip().filter, "noir");
+        QVERIFY(tile("noir")->isOn());
+        auto* amount = m_window->findChild<SliderRow*>("filterAmount");
+        QVERIFY(amount->isVisible());
+        amount->findChild<QSlider*>()->setValue(amount->findChild<QSlider*>()->maximum() / 2);
+        QVERIFY(std::abs(clip().filterAmount - 0.5) < 0.02);
+        tile("sunset")->click(); // the strength stays
+        QVERIFY(clip().filter == "sunset" && clip().filterAmount < 0.6 && !tile("noir")->isOn());
+        tile("sunset")->click();
+        QVERIFY(clip().filter.isEmpty() && !amount->isVisible());
+
+        // Dropped on the timeline and on the picture.
+        QMimeData data;
+        data.setData(mime::kFilter, "1");
+        const auto drop = [&](QWidget* target, QPointF at) {
+            QDragEnterEvent enter(at.toPoint(), Qt::CopyAction, &data, Qt::LeftButton, {});
+            QApplication::sendEvent(target, &enter);
+            QDropEvent e(at, Qt::CopyAction, &data, Qt::LeftButton, {});
+            QApplication::sendEvent(target, &e);
+        };
+        drop(canvas(), middle(id));
+        QCOMPARE(clip().filter, filterInfos()[1].id);
+        session().undo();
+        QVERIFY(clip().filter.isEmpty());
+        auto* surface = m_window->findChild<PreviewSurface*>();
+        drop(surface, surface->rect().center());
+        QCOMPARE(clip().filter, filterInfos()[1].id);
+
+        // LUT files.
+        const auto write = [&](const char* name, const QByteArray& text) {
+            QFile f(m_dir.filePath(name));
+            if (f.open(QIODevice::WriteOnly)) f.write(text);
+            return f.fileName();
+        };
+        notes.clear();
+        c.applyFilterFile(write("broken.cube", "LUT_3D_SIZE 2\n0 0 0\n"));
+        QCOMPARE(notes.size(), 1);
+        QCOMPARE(clip().filter, filterInfos()[1].id);
+        const QString good = write("Holiday look.cube", "LUT_1D_SIZE 2\n1 1 1\n0 0 0\n");
+        c.applyFilterFile(good);
+        QCOMPARE(clip().filter, good);
+        auto* box = m_window->findChild<QComboBox*>("filterType");
+        QCOMPARE(box->currentText(), "Holiday look");
+        QCOMPARE(Controller::recentFilterFiles(), QStringList{good});
     }
 
     void greenScreen()

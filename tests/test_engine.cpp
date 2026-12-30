@@ -2,6 +2,7 @@
 #include "preview/PlaybackEngine.h"
 #include "render/AudioMixer.h"
 #include "render/ClipLayout.h"
+#include "render/ColorTable.h"
 #include "render/Compositor.h"
 #include "render/Equalizer.h"
 #include "timeline/EditOps.h"
@@ -452,6 +453,53 @@ private slots:
         const QImage below = [&] { Project only = q; only.tracks.removeAt(0); return render(only, 0); }();
         q.clip(red)->key = {.on = true, .color = QColor(0xE0, 0x20, 0x20)};
         QVERIFY(difference(render(q, 0), below) < 0.5);
+    }
+
+    void colourTablesAreRead()
+    {
+        QString error;
+        // Red and blue change places; red is counted fastest.
+        QByteArray swap = "TITLE \"Swap\"\r\n# made by hand\r\nLUT_3D_SIZE 2\r\nDOMAIN_MIN 0 0 0\r\nDOMAIN_MAX 1 1 1\r\n\r\n";
+        for (int i = 0; i < 8; ++i) swap += QByteArray::number(i >> 2 & 1) + ' ' + QByteArray::number(i >> 1 & 1) + ".0  " + QByteArray::number(i & 1) + "\r\n";
+        const auto cube = ColorTable::fromCube(swap, &error);
+        QVERIFY2(cube, qPrintable(error));
+        const auto c = cube.at({0.9f, 0.5f, 0.2f});
+        QVERIFY(std::abs(c[0] - 0.2f) < 1e-5 && std::abs(c[1] - 0.5f) < 1e-5 && std::abs(c[2] - 0.9f) < 1e-5);
+        // Curves, and another range.
+        const auto invert = ColorTable::fromCube("LUT_1D_SIZE 3\n1 1 1\n0.5 0.5 0.5\n0 0 0", &error);
+        QVERIFY(invert && std::abs(invert.at({0.25f, 0, 1})[0] - 0.75f) < 0.01);
+        const auto wide = ColorTable::fromCube("LUT_1D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 2 2 2\n0 0 0\n1 1 1\n", &error);
+        QVERIFY(wide && std::abs(wide.at({1, 1, 1})[1] - 0.5f) < 0.01);
+        for (const char* bad : {"", "hello", "LUT_3D_SIZE 2\n0 0 0\n", "LUT_3D_SIZE 1\n0 0 0", "LUT_3D_SIZE 9999", "0 0 0", "LUT_1D_SIZE 2\n0 0 x\n1 1 1", "LUT_1D_SIZE 2\n0 0 nan\n1 1 1", "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n1 1 1"}) {
+            error.clear();
+            QVERIFY(!ColorTable::fromCube(bad, &error) && !error.isEmpty());
+        }
+        for (const auto& info : filterInfos()) QVERIFY2(ColorTable::builtIn(info.id), qPrintable(info.id));
+
+        // The video gets the same colours as the table says.
+        QTemporaryDir dir;
+        QFile f(dir.filePath("Swap.cube"));
+        QVERIFY(f.open(QIODevice::WriteOnly) && f.write(swap) > 0);
+        f.close();
+        Project p = Project::create();
+        const auto id = ops::addClipAt(p, ops::makeAssetClip(p, import(p, "pattern_1080p.mp4")), 0);
+        const QImage plain = render(p, 0);
+        for (const QString& filter : {QString("tealOrange"), QString("noir"), QString("faded"), f.fileName()}) {
+            p.clip(id)->filter = filter;
+            p.clip(id)->filterAmount = 1;
+            const QImage out = render(p, 0);
+            QVERIFY2(difference(out, plain) > 1.5, qPrintable(QStringLiteral("%1: %2").arg(filter).arg(difference(out, plain))));
+            QVERIFY(difference(out, ColorTable::load(filter, &error).applied(plain)) < 0.6);
+            p.clip(id)->filterAmount = 0;
+            QVERIFY(difference(render(p, 0), plain) < 0.01);
+        }
+        (void)m_compositor->takeErrors();
+        p.clip(id)->filterAmount = 1;
+        p.clip(id)->filter = dir.filePath("gone.cube");
+        QVERIFY(difference(render(p, 0), plain) < 0.01);
+        QCOMPARE(m_compositor->takeErrors().size(), 1);
+        (void)render(p, 0);
+        QVERIFY(m_compositor->takeErrors().isEmpty()); // said once
     }
 
     void textIsDrawnWhereTheLayoutSays()
