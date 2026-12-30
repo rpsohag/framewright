@@ -31,6 +31,9 @@ fw_test(test_effects MEDIA LIBS fw_engine)
 fw_test(test_export MEDIA LIBS fw_engine)
 if(TARGET fw_ui)
     fw_test(test_ui MEDIA LIBS fw_ui)
+    add_executable(fake_whisper fake_whisper.cpp)
+    add_dependencies(test_ui fake_whisper)
+    target_compile_definitions(test_ui PRIVATE FAKE_WHISPER="$<TARGET_FILE:fake_whisper>")
 endif()
 
 # Not a test: takes pictures of the window for checking the design by eye.

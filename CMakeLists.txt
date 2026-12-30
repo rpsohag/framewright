@@ -103,6 +103,7 @@ add_library(fw_engine STATIC
     src/preview/PlaybackEngine.cpp src/preview/PlaybackEngine.h
     src/preview/SoundPlayer.cpp src/preview/SoundPlayer.h
     src/preview/VoiceRecorder.cpp src/preview/VoiceRecorder.h
+    src/speech/SpeechRecognizer.cpp src/speech/SpeechRecognizer.h
     src/export/Exporter.cpp src/export/Exporter.h)
 target_link_libraries(fw_engine PUBLIC fw_media d3d11 dxgi d3dcompiler ole32 avrt)
 

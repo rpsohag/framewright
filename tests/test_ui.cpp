@@ -10,6 +10,7 @@
 #include "ui/PreviewPanel.h"
 #include "ui/SidePanel.h"
 #include "ui/SilenceDialog.h"
+#include "ui/SpeechDialog.h"
 #include "ui/Theme.h"
 #include "ui/TimelinePanel.h"
 #include "ui/TimelineView.h"
@@ -935,6 +936,54 @@ private slots:
         QVERIFY(!ProjectFile::toJson(project(), {}).contains("proxies"));
         c.actions.smoothPreview->trigger();
         QVERIFY(proxy("uhd.mp4").isEmpty());
+    }
+
+    void captionsFromSpeech()
+    {
+        importAll({media("speech.wav")});
+        auto& c = m_window->controller();
+        auto* button = m_window->findChild<QPushButton*>("captionSpeech");
+        QVERIFY(!button->isEnabled());
+        c.addAssetsToTimeline({assetId("speech.wav")});
+        QVERIFY(button->isEnabled());
+        session().edit("Later", [](Project& p) { p.tracks.last().clips[0].start = 2 * kSecond; return true; });
+        c.addCaptions({{0, kSecond, "Old"}});
+        // As if everything had been downloaded.
+        const auto& model = SpeechRecognizer::models()[1];
+        QVERIFY(!SpeechRecognizer::isReady(model));
+        const auto clean = qScopeGuard([] { QDir(SpeechRecognizer::folder()).removeRecursively(); });
+        QVERIFY(QDir().mkpath(QFileInfo(SpeechRecognizer::programPath()).path()));
+        QVERIFY(QFile::copy(FAKE_WHISPER, SpeechRecognizer::programPath()));
+        QFile f(SpeechRecognizer::folder() + '/' + model.file);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.close();
+        bool started = false;
+        QTimer::singleShot(0, this, [&] {
+            auto* d = qobject_cast<SpeechDialog*>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            auto* models = d->findChild<QComboBox*>("speechModel");
+            auto* start = d->findChild<QPushButton*>("primary");
+            models->setCurrentIndex(0);
+            QCOMPARE(start->text(), "Download and start"); // nothing is downloaded without asking
+            models->setCurrentIndex(1);
+            QCOMPARE(start->text(), "Make captions");
+            d->findChild<QCheckBox*>("speechReplace")->setChecked(true);
+            started = true;
+            start->click();
+            QTimer::singleShot(15000, d, [d] { d->done(QDialog::Rejected); });
+        });
+        c.actions.autoCaptions->trigger();
+        QVERIFY(started);
+        const auto lines = captionsOf(project());
+        QCOMPARE(lines.size(), 2); // the old one is gone, and nobody said thank you at the quiet end
+        QCOMPARE(lines[0].text, "Hello there.");
+        QCOMPARE(lines[1].text, "This is a test.");
+        // With the voice, at the place of the clip on the timeline.
+        QVERIFY(std::abs(lines[0].start - 2 * kSecond) < 60000 && lines[0].duration < 3 * kSecond / 2);
+        QVERIFY2(std::abs(lines[1].start - (4 * kSecond + kSecond / 5)) < 80000, qPrintable(QString::number(lines[1].start)));
+        QCOMPARE(QDir(SpeechRecognizer::folder()).entryList({"job*"}).size(), 0);
+        session().undo();
+        QCOMPARE(captionsOf(project()).size(), 1);
     }
 
     void removeSilentParts()

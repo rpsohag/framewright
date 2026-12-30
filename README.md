@@ -84,7 +84,8 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    to add a caption at the playhead and type its words on the right, or drag it to the timeline or the picture. In the
    word-by-word styles the words light up, appear or change one after another, sharing the time of the caption. For many
    captions at once, **Paste text** makes one for each line you write, and **Import** reads subtitle files (SRT and VTT).
-   **Export** saves them as a subtitle file, for example for YouTube; the export window can do the same next to the video.
+   **Captions from speech** writes down what is said, on your own computer and in about 90 languages; it downloads what it needs
+   the first time (from 65 MB). **Export** saves them as a subtitle file, for example for YouTube; the export window can do the same next to the video.
    With captions selected, a click on another style changes them and keeps the words. Outline, glow, animation and colours
    are on the right, and **Apply to all captions** gives the others the same look and place.
 11. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
@@ -108,8 +109,7 @@ to restore them on the next start.
 
 ## Limits
 
-- **Not available:** animated stickers, echo removal, captions from speech, and nested
-  sequences. The program does not show buttons for them.
+- **Not available:** animated stickers, echo removal, and nested sequences. The program does not show buttons for them.
 - Export is H.264 video with AAC audio in MP4, 8-bit standard dynamic range. HDR footage is converted with a simple tone
   curve that has not been checked against reference footage.
 - Automatic export tries the encoders of NVIDIA, Intel and AMD graphics cards, then Media Foundation, then software. Only
@@ -128,6 +128,7 @@ to restore them on the next start.
 | Built-in stickers, made the first time you use one | `%LOCALAPPDATA%\Framewright\stickers` (can be deleted, and is made again when needed) |
 | Voice-over recordings | `Framewright` in your Music folder |
 | Small copies of large videos, if smooth preview is on | `%LOCALAPPDATA%\Framewright\proxies` (removed 30 days after their last use; can be deleted, and are made again when needed) |
+| Speech recognizer and its languages, after you first use captions from speech | `%LOCALAPPDATA%\Framewright\speech` (can be deleted, and is downloaded again when needed) |
 | Window layout and preferences | `HKEY_CURRENT_USER\Software\Framewright` |
 
 Your media files are never changed.

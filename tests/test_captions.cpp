@@ -52,6 +52,42 @@ class TestCaptions : public QObject {
     Q_OBJECT
 
 private slots:
+    void fromWords()
+    {
+        const auto word = [](double from, double to, const char* text) { return CaptionLine{TimeUs(from * kSecond), TimeUs((to - from) * kSecond), QString::fromUtf8(text)}; };
+        const auto texts = [](const QList<CaptionLine>& lines) {
+            QStringList out;
+            for (const auto& l : lines) out.append(l.text);
+            return out;
+        };
+        // Loud, but for a pause from 2 s to 4 s and the end from 9 s on.
+        std::vector<float> levels(12 * 50, 0.3f);
+        std::fill(levels.begin() + 100, levels.begin() + 200, 0.001f);
+        std::fill(levels.begin() + 450, levels.end(), 0.001f);
+        const QList<CaptionLine> words{word(0, 0.1, ""), word(0.1, 0.5, " Hello"), word(0.5, 1, " and"), word(1, 3, " welcome."), word(3, 4.2, " Today"), word(4.2, 4.2, " I"), word(4.2, 4.6, " [Music]"),
+                                       word(4.6, 5.4, " will"), word(5.4, 6, " show"), word(6, 6.3, " you,"), word(6.3, 7, " step"), word(7, 7.2, " by"), word(7.2, 7.5, " step,"), word(7.5, 7.8, " how"),
+                                       word(7.8, 8, " to"), word(8, 8.5, " bake"), word(8.5, 9, " bread."), word(10, 11, " Thank"), word(11, 12, " you.")};
+        const auto lines = captionsFromWords(words, levels, 50, 0.02);
+        QCOMPARE(texts(lines), (QStringList{"Hello and welcome.", "Today I will show you,", "step by step, how to bake bread."}));
+        QCOMPARE(lines[0].start, kSecond / 10);
+        QVERIFY(lines[0].start + lines[0].duration < 5 * kSecond / 2); // not through the pause
+        QCOMPARE(lines[1].start, 4 * kSecond);
+        for (int i = 1; i < lines.size(); ++i) QVERIFY(lines[i].start >= lines[i - 1].start + lines[i - 1].duration);
+
+        QCOMPARE(texts(captionsFromWords({word(0, 0.5, " Yes."), word(0.5, 1, " It"), word(1, 1.5, " is.")}, {}, 50, 0)), QStringList{"Yes. It is."}); // too short to stand alone
+        QCOMPARE(captionsFromWords({word(0, 0.1, " Yes.")}, {}, 50, 0)[0].duration, 7 * kSecond / 10); // long enough to read
+        QVERIFY(captionsFromWords({}, levels, 50, 0.02).isEmpty());
+        // As the recognizer really answered once: half of the sentence in no time.
+        const auto rushed = captionsFromWords({word(1, 1, " First,"), word(1, 1, " mix"), word(1, 1, " the"), word(1, 1, " flour"), word(1, 1.1, " with"), word(1.1, 1.7, " water"), word(1.7, 2.2, " and"),
+                                               word(2.2, 2.4, " a"), word(2.4, 3.6, " little"), word(3.6, 4.5, " salt.")}, {}, 50, 0);
+        QCOMPARE(rushed.size(), 2);
+        for (const auto& l : rushed) QVERIFY(l.duration > 3 * kSecond / 2);
+        // Without spaces a whole sentence comes as one word.
+        const auto japanese = captionsFromWords({word(0, 9, "今日は皆さんに家で美味しいパンを焼く方法をお見せしたいと思いますのでどうぞ最後までゆっくりご覧くださいね")}, {}, 50, 0);
+        QCOMPARE(japanese.size(), 2);
+        for (const auto& l : japanese) QVERIFY(l.text.size() <= 42 && !l.text.contains(' '));
+    }
+
     void everyStyle_data()
     {
         QTest::addColumn<int>("index");

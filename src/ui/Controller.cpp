@@ -183,6 +183,8 @@ void Controller::createActions()
     A.exportCaptions = make("caption", QString::fromUtf8("Export captions…"), {}, [] {});
     A.exportCaptions->setToolTip("Save all captions as a subtitle file (SRT or VTT), for example for YouTube");
     A.normalize->setToolTip("Set the volume so that the loudest moment is just below the maximum");
+    A.autoCaptions = make("caption", QString::fromUtf8("Captions from speech…"), {}, [] {});
+    A.autoCaptions->setToolTip("Write down what is said in the video, as captions");
     A.recordVoice = make("mic", QString::fromUtf8("Record voice-over…"), {}, [] {});
     A.recordVoice->setToolTip("Speak while watching the video");
     A.removeSilence = make("silence", QString::fromUtf8("Remove silent parts…"), {}, [] {});
@@ -259,7 +261,7 @@ void Controller::updateActions()
         return k && clipHasAudio(session.project(), *k);
     }));
     const auto* c = selectedClip();
-    A.removeSilence->setEnabled(!speechClips().isEmpty());
+    for (auto* a : {A.removeSilence, A.autoCaptions}) a->setEnabled(!speechClips().isEmpty());
     A.keyframe->setEnabled(c && clipHasVideo(session.project(), *c) && session.project().tracks[session.project().trackIndexOfClip(c->id)].kind == TrackKind::Video);
     for (auto* a : {A.previousKeyframe, A.nextKeyframe}) a->setEnabled(c && !c->keyframes.isEmpty());
     A.detachAudio->setEnabled(c && clipHasVideo(session.project(), *c) && clipHasAudio(session.project(), *c)
@@ -611,10 +613,14 @@ void Controller::addCaption(int style, const std::optional<Placement>& where)
     emit editTextRequested();
 }
 
-void Controller::addCaptions(const QList<CaptionLine>& lines)
+void Controller::addCaptions(const QList<CaptionLine>& lines, bool replace)
 {
     QSet<QString> ids;
-    session.edit("Add captions", [&](Project& p) { return !(ids = ops::addCaptions(p, lines, captionStyles()[m_captionStyle])).isEmpty(); });
+    session.edit("Add captions", [&](Project& p) {
+        for (auto& t : p.tracks)
+            if (replace && !t.locked) t.clips.removeIf(isCaption);
+        return !(ids = ops::addCaptions(p, lines, captionStyles()[m_captionStyle])).isEmpty();
+    });
     if (ids.isEmpty()) return;
     session.select(ids);
     engine.seek(lines.first().start); // to see one of them

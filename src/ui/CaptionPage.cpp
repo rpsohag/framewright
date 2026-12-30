@@ -23,9 +23,19 @@ namespace fw {
 CaptionPage::CaptionPage(Controller* c, QWidget* parent) : CategoryPage(parent), m_c(c)
 {
     auto* buttons = new QWidget;
-    auto* row = new QHBoxLayout(buttons);
-    row->setContentsMargins(0, 0, 4, 0);
+    auto* rows = new QVBoxLayout(buttons);
+    rows->setContentsMargins(0, 0, 4, 0);
+    rows->setSpacing(6);
+    auto* speech = new QPushButton(theme::icon("mic"), "Captions from speech");
+    speech->setObjectName("captionSpeech");
+    speech->setToolTip(c->actions.autoCaptions->toolTip());
+    speech->setEnabled(c->actions.autoCaptions->isEnabled());
+    connect(speech, &QPushButton::clicked, c->actions.autoCaptions, &QAction::trigger);
+    connect(c->actions.autoCaptions, &QAction::enabledChanged, speech, &QWidget::setEnabled);
+    rows->addWidget(speech);
+    auto* row = new QHBoxLayout;
     row->setSpacing(6);
+    rows->addLayout(row);
     auto* write = new QPushButton("Paste text");
     write->setObjectName("captionWrite");
     write->setToolTip("Write or paste everything that is said, and get a caption for each line");

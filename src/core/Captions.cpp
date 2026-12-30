@@ -3,6 +3,8 @@
 #include <QRegularExpression>
 #include <QStringDecoder>
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace fw {
 namespace {
@@ -212,6 +214,105 @@ QList<CaptionLine> readSubtitles(const QByteArray& file)
             last.duration = std::min(last.duration, c.start - last.start);
         }
         out.append(c);
+    }
+    return out;
+}
+
+QList<CaptionLine> captionsFromWords(const QList<CaptionLine>& words, const std::vector<float>& levels, int levelsPerSecond, double silence)
+{
+    constexpr TimeUs kPause = 7 * kSecond / 10, kShortest = 7 * kSecond / 10, kStay = 3 * kSecond / 10;
+    constexpr qsizetype kLongWord = 24; // Chinese and Japanese are written without spaces
+    struct Word {
+        QString text;
+        TimeUs start, end;
+        bool space;
+    };
+    QList<Word> list;
+    for (const auto& w : words) {
+        const QString text = w.text.simplified();
+        // Descriptions such as [Music] are not speech.
+        if (text.isEmpty() || QStringLiteral("[(♪*").contains(text[0]) || QStringLiteral("])♪*").contains(text.back())) continue;
+        const qsizetype parts = (text.size() + kLongWord - 1) / kLongWord;
+        for (qsizetype i = 0; i < parts; ++i) {
+            const qsizetype a = text.size() * i / parts, b = text.size() * (i + 1) / parts;
+            list.append({text.mid(a, b - a), w.start + w.duration * i / parts, w.start + w.duration * (i + 1) / parts, i == 0});
+        }
+    }
+    /// Leaves out the quiet at both ends. False if there is nothing else.
+    const auto tighten = [&](TimeUs& start, TimeUs& end) {
+        if (levels.empty()) return true;
+        const TimeUs step = kSecond / levelsPerSecond;
+        const auto count = qsizetype(levels.size());
+        auto a = std::min<qsizetype>(start / step, count), b = std::min<qsizetype>((end + step - 1) / step, count);
+        while (a < b && levels[std::size_t(a)] < silence) ++a;
+        while (b > a && levels[std::size_t(b - 1)] < silence) --b;
+        if (a >= b) return false;
+        start = std::max(start, a * step);
+        end = std::max(start + 1, std::min(end, b * step));
+        return true;
+    };
+    for (auto& w : list) (void)tighten(w.start, w.end); // the word before a pause often seems to last through it
+    const auto length = [&](qsizetype from, qsizetype to) {
+        qsizetype n = 0;
+        for (auto i = from; i < to; ++i) n += list[i].text.size() + (i > from && list[i].space);
+        return n;
+    };
+    const auto ends = [&](qsizetype i, const QString& marks) { return marks.contains(list[i].text.back()); };
+    const QString sentence = QStringLiteral(".?!…。？！।"), clause = sentence + QStringLiteral(",;:،、，");
+
+    QList<CaptionLine> out;
+    const auto add = [&](qsizetype from, qsizetype to) {
+        QString text;
+        for (auto i = from; i < to; ++i) text += (i > from && list[i].space ? QStringLiteral(" ") : QString()) + list[i].text;
+        TimeUs start = list[from].start, end = std::max(list[to - 1].end, start + 1);
+        if (!tighten(start, end)) return;
+        out.append({start, end - start, text});
+    };
+    for (qsizetype from = 0; from < list.size();) {
+        qsizetype to = from + 1;
+        while (to < list.size() && list[to].start - list[to - 1].end < kPause) {
+            // A very short sentence shares its caption with the next one.
+            if (ends(to - 1, sentence) && length(from, to) > 14) break;
+            ++to;
+        }
+        while (length(from, to) > kLongLine) {
+            const qsizetype all = length(from, to), ideal = all / ((all + kLongLine - 1) / kLongLine);
+            qsizetype cut = from + 1;
+            double best = 1e9;
+            for (auto i = from + 1; i < to && length(from, i) <= kLongLine; ++i) {
+                const double off = std::abs(double(length(from, i) - ideal)) - (ends(i - 1, clause) ? 12 : 0);
+                if (off < best) {
+                    best = off;
+                    cut = i;
+                }
+            }
+            // The time of a word can be far off. If somebody would have had to speak impossibly fast, the length of the words tells
+            // better where the line ends.
+            const TimeUs start = list[from].start, end = std::max(list[to - 1].end, start + 1);
+            const auto before = length(from, cut);
+            const auto tooFast = [](qsizetype letters, TimeUs time) { return time * 25 < letters * kSecond; };
+            if (tooFast(before, list[cut].start - start) || tooFast(all - before, end - list[cut].start)) {
+                const TimeUs at = start + (end - start) * before / all;
+                for (auto i = from; i < cut; ++i) list[i].start = std::min(list[i].start, at), list[i].end = std::min(list[i].end, at);
+                for (auto i = cut; i < to; ++i) list[i].start = std::max(list[i].start, at), list[i].end = std::max(list[i].end, at);
+                list[cut - 1].end = at;
+            }
+            add(from, cut);
+            from = cut;
+        }
+        add(from, to);
+        from = to;
+    }
+    // Long enough to read, but never into the next one.
+    for (qsizetype i = 0; i < out.size(); ++i) {
+        auto& c = out[i];
+        if (i > 0) {
+            const TimeUs late = out[i - 1].start + out[i - 1].duration - c.start;
+            if (late > 0) c.start += late, c.duration = std::max<TimeUs>(1, c.duration - late);
+        }
+        TimeUs room = std::numeric_limits<TimeUs>::max();
+        if (i + 1 < out.size()) room = std::max<TimeUs>(c.duration, out[i + 1].start - c.start);
+        c.duration = std::min(room, std::max(c.duration + kStay, kShortest));
     }
     return out;
 }

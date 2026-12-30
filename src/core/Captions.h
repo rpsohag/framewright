@@ -3,6 +3,7 @@
 #include "core/Model.h"
 
 #include <QByteArray>
+#include <vector>
 
 namespace fw {
 
@@ -48,6 +49,10 @@ struct CaptionLine {
 [[nodiscard]] QList<CaptionLine> captionsOf(const Project& p);
 /// The contents of a WebVTT file if the name ends in .vtt, else of a SubRip file.
 [[nodiscard]] QByteArray writeSubtitles(const QList<CaptionLine>& lines, const QString& path);
+/// Makes captions from single words and when they were heard, ending them where a sentence or a line does. The times of the
+/// words may be rough: `levels` says how loud the sound is, that many times a second, and captions begin and end with the
+/// voice. Words where it is quieter than `silence` were not really said.
+[[nodiscard]] QList<CaptionLine> captionsFromWords(const QList<CaptionLine>& words, const std::vector<float>& levels, int levelsPerSecond, double silence);
 /// Makes captions from written text: one for each line, more for a long line, each as long as it takes to read.
 [[nodiscard]] QList<CaptionLine> captionsFromText(const QString& text, TimeUs start);
 

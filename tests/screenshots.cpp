@@ -7,6 +7,7 @@
 #include "ui/PlayerWindow.h"
 #include "ui/SidePanel.h"
 #include "ui/SilenceDialog.h"
+#include "ui/SpeechDialog.h"
 #include "ui/Theme.h"
 #include "ui/TimelinePanel.h"
 #include "ui/TimelineView.h"
@@ -140,6 +141,11 @@ int main(int argc, char** argv)
         VoiceDialog d(&c, &w);
         d.show();
         shoot(d, out + "3i-voice.png");
+    }
+    {
+        SpeechDialog d(&c, &w);
+        d.show();
+        shoot(d, out + "3j-speech.png");
     }
     {
         SilenceDialog d(&c, &w);

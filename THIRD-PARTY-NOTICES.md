@@ -9,6 +9,14 @@ Framewright uses these libraries as separate, replaceable DLLs. They keep their 
 | SQLite (inside Qt's SQLite driver) | as bundled with Qt 6.8.3 | Public domain | https://sqlite.org |
 | Microsoft Visual C++ runtime | from Visual Studio | Microsoft redistributable terms | included only in packages |
 
+Captions from speech use two more components. They are not part of the program or its packages: they are downloaded when that
+feature is first used, checked against known SHA-256 values, and kept in `%LOCALAPPDATA%\Framewright\speech`.
+
+| Component | Version | Licence | Source |
+|---|---|---|---|
+| whisper.cpp (run as a separate program) | b5907 | MIT, copyright The ggml authors | https://github.com/ggml-org/whisper.cpp |
+| Whisper models by OpenAI, converted for whisper.cpp | base, small, large-v3-turbo | MIT, copyright OpenAI | https://huggingface.co/ggerganov/whisper.cpp |
+
 The built-in music and sound effects are not third-party material: `src/sounds` synthesizes them, without recordings or
 samples. Nor are the built-in stickers: they were drawn for this program in `src/stickers`. Their lettering uses the Segoe
 UI font installed with Windows; the font itself is not included.

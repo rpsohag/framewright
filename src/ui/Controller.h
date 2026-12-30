@@ -69,6 +69,7 @@ public:
         QAction *undo, *redo, *cut, *copy, *paste, *duplicate, *selectAll, *deselect;
         QAction *split, *trimLeft, *trimRight, *remove, *rippleDelete, *detachAudio, *normalize, *snap;
         QAction* exportCaptions;
+        QAction* autoCaptions;  ///< likewise
         QAction* recordVoice;   ///< likewise
         QAction* removeSilence; ///< connected by the main window
         QAction *keyframe, *previousKeyframe, *nextKeyframe;
@@ -124,7 +125,7 @@ public:
     void addCaption(int style, const std::optional<Placement>& where = std::nullopt);
     void setCaptionStyle(const QSet<QString>& ids, int style);
     /// Adds many, in the style used last, and selects them all.
-    void addCaptions(const QList<CaptionLine>& lines);
+    void addCaptions(const QList<CaptionLine>& lines, bool replace = false); ///< `replace` removes the ones that are there
     void importCaptions(const QString& path);
     /// Writes them all to a subtitle file (SRT or VTT, by its name). Returns what went wrong, if anything.
     static QString writeCaptions(const Project& p, const QString& path);

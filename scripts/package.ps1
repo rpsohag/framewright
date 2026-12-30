@@ -30,6 +30,8 @@ $vs = & $vswhere -latest -products * -property installationPath
 $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
 if (-not $crt) { throw 'The Visual C++ redistributable files were not found in Visual Studio.' }
 Copy-Item (Join-Path $crt.FullName '*.dll') $stage
+# The speech recognizer, which is downloaded when it is first used, also needs the OpenMP part.
+Copy-Item (Join-Path $crt.Parent.FullName 'Microsoft.VC*.OpenMP\vcomp140.dll') $stage
 
 $licenses = New-Item -ItemType Directory (Join-Path $stage 'licenses')
 Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') $licenses
