@@ -7,14 +7,19 @@
 
 namespace fw {
 
-/// Picture effects. The numbers are shared with render/EffectShaders.h.
+/// Picture effects. The numbers are shared with render/EffectShaders.h and MoreEffectShaders.h.
 enum class EffectType {
     None, GrainyCrackle, OldTv, RgbShear, CameraWiggle, RocketAscent, NextPage, HeartDrift, BokehFlash, AgedFilmGrain,
     PrismRingExpand, CubePop, PhoneTriple, DigitalScreen, HeartPattern, HeartZoom, BeastMorph, CircleShock, LensFlash,
     PolaroidFan, Mushroom, PortraitMelt, ParallaxShake, StaticCopy, GoldDustFade, LaserGridScan, RgbShiftWrap,
-    ScribbleOver, LensOrbs, SnowBokehGlow, RoadtripGrunge, StainedGlassGlow, PolaroidSway, PinkGlowBurst, SkullAltar
+    ScribbleOver, LensOrbs, SnowBokehGlow, RoadtripGrunge, StainedGlassGlow, PolaroidSway, PinkGlowBurst, SkullAltar,
+    GridCircus, InkEye, NeonBeamFan, BokehLight, CandyFall, SecurityScan, GridGlitch, FourPieces, BlueSliceWhip,
+    PinkPaperPop, SilkGlide, PumpkinFloat, OffsetGhosting, HeatedFlash, GridBlinks, PinkParticleGlow, PartyConfetti,
+    RedBlooms, RadialSparkles, BlueBeamSlide, PixelSplinter, SlowWobble, LoveSpam, PentagonTurn, DiamondUnfold,
+    FrostySnow, SantaDoodles, RedNight, HeartShower, CubeRevolve, DiscoFlash, HeartPortal, HeartsScatter, HeartMerge,
+    PlanetRings, GridShear, GlowWings, FlameShockwave, RedLacquer
 };
-inline constexpr int kEffectCount = 35; ///< with None
+inline constexpr int kEffectCount = 74; ///< with None
 
 /// A block on the track's effects row: it changes the pictures of the track while it lasts, also across cuts. It is stored
 /// with the clip that it covers most of, so that it travels with it, at `offset` from that clip's start.

@@ -71,14 +71,14 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    nature, food and animals. Pick a category or search, then click one to put it over the video at the playhead, or drag it
    to the place you want on the picture. Drag it in the preview to move it and its corners to resize it; rotation and
    opacity are on the right. For stickers of your own, import PNG files with a transparent background.
-8. Open **Effects** for 34 picture effects in 5 categories: retro (such as aged film grain, digital screen and old TV),
-   movement (cube pop, circle shock, camera wiggle), light and love (heart zoom, lens flash, gold dust fade), frames and
-   art (phone 3x, polaroid fan, stained glass glow) and fantasy (beast morph, mushroom, skull altar). Pick a category or
-   search, and rest the mouse on one to see it move. Click it to add it at the playhead, or drag it to any time over the
-   clips. Effects sit in their own row above the clips, like transitions: drag a block to move it and its edges to make
-   it longer or shorter, also across cuts. Select it to change its kind, strength and length on the right; Delete
-   removes it. Each track has room for one effect at a time. Clicking or dropping another one in the same place changes
-   its kind.
+8. Open **Effects** for 73 picture effects in 8 categories: retro (such as aged film grain and old TV), movement (cube
+   pop, slow wobble), light (lens flash, neon beam fan), love (heart zoom, red blooms), grids and shapes (grid circus 2,
+   pixel splinter), party and seasons (party confetti, frosty snow), frames and art (phone 3x, polaroid fan) and fantasy
+   (planet rings, glow wings). Pick a category or search, and rest the mouse on one to see it move. Click it to add it
+   at the playhead, or drag it to any time over the clips. Effects sit in their own row above the clips, like
+   transitions: drag a block to move it and its edges to make it longer or shorter, also across cuts. Select it to
+   change its kind, strength and length on the right; Delete removes it. Each track has room for one effect at a time.
+   Clicking or dropping another one in the same place changes its kind.
 9. Open **Filters** for 22 ready-made looks: natural, film, warm and cool, mood, black and white. Click one to give it to the
    selected clips or the one at the playhead, or drag it to a clip; click it again to remove it. **Import LUT** uses the
    colours from a .cube file. The strength is on the right, with brightness, contrast and saturation.

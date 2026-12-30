@@ -50,13 +50,18 @@ Transition types: `dissolve`, `fadeBlack`, `fadeWhite`, `flash`, `blur`, `pushLe
 `split`, `blinds`, `iris`, `diamond`, `checker`, `glitch`, `pixelate`, `ripple`. An unknown type is read as no transition.
 
 Effect types: `grainyCrackle`, `oldTv`, `rgbShear`, `agedFilmGrain`, `rgbShiftWrap`, `staticCopy`, `digitalScreen`,
-`roadtripGrunge`, `cameraWiggle`, `rocketAscent`, `nextPage`, `cubePop`, `circleShock`, `parallaxShake`, `heartDrift`,
-`bokehFlash`, `heartPattern`, `heartZoom`, `lensFlash`, `lensOrbs`, `goldDustFade`, `snowBokehGlow`, `pinkGlowBurst`,
-`prismRingExpand`, `laserGridScan`, `phoneTriple`, `polaroidFan`, `polaroidSway`, `scribbleOver`, `stainedGlassGlow`,
-`beastMorph`, `mushroom`, `portraitMelt`, `skullAltar`. Unknown types are left out when reading. Effects lie over the
-clips of a video track, but not over each other, and may go across cuts. Each is stored with the clip that it covers
-most of. An effect without a `duration` comes from an earlier build and is for the whole clip; only the first of those
-is read.
+`roadtripGrunge`, `offsetGhosting`, `securityScan`, `cameraWiggle`, `rocketAscent`, `nextPage`, `cubePop`,
+`circleShock`, `parallaxShake`, `blueSliceWhip`, `silkGlide`, `slowWobble`, `cubeRevolve`, `flameShockwave`,
+`bokehFlash`, `lensFlash`, `lensOrbs`, `goldDustFade`, `snowBokehGlow`, `pinkGlowBurst`, `prismRingExpand`,
+`laserGridScan`, `bokehLight`, `neonBeamFan`, `blueBeamSlide`, `radialSparkles`, `pinkParticleGlow`, `heatedFlash`,
+`heartDrift`, `heartPattern`, `heartZoom`, `loveSpam`, `heartShower`, `heartPortal`, `heartsScatter`, `heartMerge`,
+`redBlooms`, `gridCircus`, `gridGlitch`, `gridBlinks`, `gridShear`, `fourPieces`, `pentagonTurn`, `diamondUnfold`,
+`pixelSplinter`, `partyConfetti`, `discoFlash`, `candyFall`, `pumpkinFloat`, `frostySnow`, `santaDoodles`,
+`phoneTriple`, `polaroidFan`, `polaroidSway`, `scribbleOver`, `stainedGlassGlow`, `pinkPaperPop`, `redLacquer`,
+`beastMorph`, `mushroom`, `portraitMelt`, `skullAltar`, `inkEye`, `planetRings`, `glowWings`, `redNight`. Unknown types
+are left out when reading. Effects lie over the clips of a video track, but not over each other, and may go across
+cuts. Each is stored with the clip that it covers most of. An effect without a `duration` comes from an earlier build
+and is for the whole clip; only the first of those is read.
 
 Filters: `clear`, `vivid`, `soft`, `bright`, `tealOrange`, `goldenFilm`, `coolFilm`, `faded`, `matte`, `sunset`, `honey`,
 `rose`, `ice`, `sea`, `moonlight`, `matrix`, `neon`, `bleak`, `mono`, `noir`, `silver`, `sepia`. A LUT file has a `path` that

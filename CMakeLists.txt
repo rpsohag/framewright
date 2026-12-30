@@ -94,7 +94,7 @@ add_library(fw_engine STATIC
     src/render/TransitionPreviews.cpp src/render/TransitionPreviews.h
     src/render/D3D.cpp src/render/D3D.h
     src/render/EffectPreviews.cpp src/render/EffectPreviews.h
-    src/render/EffectShaders.h
+    src/render/EffectShaders.h src/render/MoreEffectShaders.h
     src/render/Equalizer.cpp src/render/Equalizer.h
     src/render/Shaders.h
     src/render/SourceCache.cpp src/render/SourceCache.h

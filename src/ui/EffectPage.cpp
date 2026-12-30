@@ -5,7 +5,7 @@
 #include "ui/PresetTile.h"
 #include "ui/Theme.h"
 
-#include <QFuture>
+#include <QFutureWatcher>
 #include <QPromise>
 #include <QThreadPool>
 
@@ -49,13 +49,15 @@ void EffectPage::loadPreviews()
 {
     if (std::exchange(m_previewsRequested, true)) return;
     auto promise = std::make_shared<QPromise<EffectPreviews>>();
-    // Runs on this thread, and not at all if the page is gone by then.
-    promise->future().then(this, [this](const EffectPreviews& previews) {
-        for (int i = 0; i < m_tiles.size(); ++i) m_tiles[i]->setFrames(previews.frames.value(effectInfos()[i].type), 0.4, false);
-    });
+    // Each tile gets its pictures as soon as they are made. Nothing more is made once the page is gone.
+    auto* watcher = new QFutureWatcher<EffectPreviews>(this);
+    connect(watcher, &QFutureWatcherBase::resultReadyAt, this, [this, watcher](int i) { m_tiles[i]->setFrames(watcher->resultAt(i).frames, 0.4, false); });
+    connect(watcher, &QFutureWatcherBase::finished, watcher, &QObject::deleteLater);
+    connect(this, &QObject::destroyed, [future = promise->future()]() mutable { future.cancel(); });
+    promise->start();
+    watcher->setFuture(promise->future());
     QThreadPool::globalInstance()->start([promise] {
-        promise->start();
-        promise->addResult(EffectPreviews::render({160, 90}));
+        EffectPreviews::render({160, 90}, [&](EffectPreviews one) { return promise->addResult(std::move(one)) && !promise->isCanceled(); });
         promise->finish();
     });
 }

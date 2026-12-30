@@ -5,8 +5,9 @@ namespace fw {
 /// Picture effects, one pixel shader each: compiled with EFFECT set to the number in core/Effects.h. The picture comes in
 /// premultiplied, with smaller versions of itself for blurs. Distances are relative to its height, so that an effect looks
 /// the same in a small preview and in a 4K export, and time is the only source of change, so both show the same.
-/// In pieces, because the compiler limits the length of one string.
-inline constexpr char kEffectSource[] = R"hlsl(
+/// The source is kEffectTools, then kEffects or kMoreEffects, then kEffectEnd; in pieces, because the compiler limits the
+/// length of one string.
+inline constexpr char kEffectTools[] = R"hlsl(
 cbuffer Params : register(b0) {
     float4 yuvR, yuvG, yuvB;  // not used here
     float4 adjust;            // x: amount, 0 to 1
@@ -176,13 +177,202 @@ float skull(float2 p)
 #endif
 )hlsl"
 R"hlsl(
+#if EFFECT >= 35
+static const float PI1 = 3.14159265;
+
+/// Distance to a heart of this size with its middle at (0, 0), y down.
+float heartAt(float2 p, float size) { return heart(float2(p.x, 0.52 * size - p.y) / size) * size; }
+/// A heart with a glint, painted over a colour.
+float3 withHeart(float3 below, float2 p, float size, float3 tint, float share)
+{
+    float3 skin = tint * (0.78 + 0.34 * saturate(0.5 - p.y / size)) + 0.55 * smoothstep(0.17, 0.03, length((p / size + float2(0.27, 0.30)) * float2(1, 1.3)));
+    return lerp(below, saturate(skin), cover(heartAt(p, size)) * share);
+}
+float3 pinks(float k) { return lerp(float3(0.96, 0.13, 0.32), float3(1.00, 0.55, 0.72), k); }
+/// Distance to a stroke from a to b.
+float stroke(float2 p, float2 a, float2 b)
+{
+    float2 q = p - a, w = b - a;
+    return length(q - w * saturate(dot(q, w) / dot(w, w)));
+}
+/// 1 on the lines between the cells of a grid, given the place in a cell (0 to 1) and the size of the cells.
+float gridLines(float2 f, float2 cell, float wide)
+{
+    float2 g = min(f, 1 - f) * cell;
+    return saturate(thread(g.x, wide) + thread(g.y, wide));
+}
+/// How far something has got that goes out and comes back once in a while; still at both ends.
+float outAndBack(float go) { return smoothstep(0.03, 0.42, go) * smoothstep(0.97, 0.62, go); }
+float star4(float2 p, float size) { return spot(length(p), size) * 1.4 + 0.8 * spot(p.x, size * 0.35) * spot(p.y, size * 3.2) + 0.8 * spot(p.y, size * 0.35) * spot(p.x, size * 3.2); }
+#endif
+
+#if EFFECT == 39
+/// A sweet about 1 high, premultiplied: wrapped in paper, or on a stick.
+float4 sweet(float2 p, float kind, float3 tint, float px)
+{
+    float3 white = float3(1, 0.97, 0.95);
+    if (kind < 0.5) {
+        float ball = length(p) - 0.24, side = abs(p.x);
+        float paper = max(max(side - 0.47 - 0.02 * cos(p.y * 60), 0.20 - side), abs(p.y) - (side - 0.16) * 0.85);
+        float3 skin = lerp(tint, white, smoothstep(-0.1, 0.1, sin(atan2(p.y, p.x) * 4 + length(p) * 16)));
+        skin = skin * (0.80 + 0.9 * saturate(-p.y)) + 0.6 * smoothstep(0.08, 0.02, length(p - float2(-0.08, -0.11)));
+        float a = saturate(0.5 - paper / px), b = saturate(0.5 - ball / px);
+        float3 wrap = tint * (0.75 + 0.3 * cos(p.y / max(side, 0.1) * 14));
+        return float4(saturate(lerp(wrap, skin, b)), 1) * max(a, b);
+    }
+    float2 q = p + float2(0, 0.16);
+    float disc = length(q) - 0.29, stick = box(p - float2(0, 0.30), float2(0.022, 0.20), 0.01);
+    float3 skin = lerp(tint, white, smoothstep(-0.12, 0.12, sin(atan2(q.y, q.x) * 2 + length(q) * 42)));
+    skin = skin * (0.85 + 0.6 * saturate(-q.y)) + 0.5 * smoothstep(0.09, 0.02, length(q - float2(-0.10, -0.13)));
+    float a = saturate(0.5 - stick / px), b = saturate(0.5 - disc / px);
+    return float4(saturate(lerp(float3(0.95, 0.93, 0.88), skin, b)), 1) * max(a, b);
+}
+#endif
+
+#if EFFECT == 40
+/// A digit in a box of 1 by 2, made of seven bars.
+float digit(float2 p, int n)
+{
+    static const int BARS[10] = {63, 6, 91, 79, 102, 109, 125, 7, 127, 111};
+    int b = BARS[n];
+    float g = 9;
+    if (b & 1) g = min(g, stroke(p, float2(0.2, 0.2), float2(0.8, 0.2)));
+    if (b & 2) g = min(g, stroke(p, float2(0.8, 0.2), float2(0.8, 1)));
+    if (b & 4) g = min(g, stroke(p, float2(0.8, 1), float2(0.8, 1.8)));
+    if (b & 8) g = min(g, stroke(p, float2(0.2, 1.8), float2(0.8, 1.8)));
+    if (b & 16) g = min(g, stroke(p, float2(0.2, 1), float2(0.2, 1.8)));
+    if (b & 32) g = min(g, stroke(p, float2(0.2, 0.2), float2(0.2, 1)));
+    if (b & 64) g = min(g, stroke(p, float2(0.2, 1), float2(0.8, 1)));
+    return g;
+}
+#endif
+
+#if EFFECT == 46
+/// A pumpkin with a lit face, about 1 wide, premultiplied.
+float4 pumpkin(float2 p, float px, float flame)
+{
+    float body = 9, rib = 0;
+    [loop] for (int i = 0; i < 5; ++i) {
+        float side = abs(i - 2), x = (i - 2) * (0.165 - 0.012 * side), g = (length((p - float2(x, 0.01 * side)) / float2(0.17, 0.37 - 0.022 * side * side - 0.012 * side)) - 1) * 0.17;
+        if (g < body) { body = g; rib = (p.x - x) / 0.13; }
+    }
+    float stem = max(abs(p.x - 0.10 * (p.y + 0.36) * (p.y + 0.36) * 8) - 0.045 + 0.05 * (p.y + 0.50), max(-0.50 - p.y, p.y + 0.30));
+    float2 m = float2(abs(p.x), p.y);
+    float eye = max(-m.y - 0.17 + 0.9 * abs(m.x - 0.17), m.y + 0.03);                                              // triangles
+    float nose = max(-p.y - 0.01 + 1.5 * m.x, p.y - 0.065);
+    float smile = max(abs(p.y - 0.17 + 0.9 * m.x * m.x + 0.022 * (abs(frac(p.x * 7) * 4 - 2) - 1)) - 0.052 * (1 - pow(m.x / 0.33, 2)), m.x - 0.32);
+    float face = min(eye, min(nose, smile));
+    float3 skin = float3(1, 0.47, 0.06) * (0.58 + 0.42 * saturate(1 - rib * rib) - 0.45 * p.y);
+    float3 lit = lerp(float3(1, 0.93, 0.45), float3(1, 0.62, 0.10), saturate(length(p - float2(0, 0.1)) * 3)) * flame;
+    skin = lerp(skin, float3(0.45, 0.14, 0.02), 0.85 * saturate(0.5 - (face - 0.016) / max(px, 0.01)));            // the cut edge
+    skin = lerp(skin, lit, saturate(0.5 - face / px));
+    float a = saturate(0.5 - body / px), b = saturate(0.5 - stem / px);
+    return float4(saturate(lerp(float3(0.30, 0.42, 0.12), skin, a)), 1) * max(a, b);
+}
+#endif
+
+)hlsl"
+R"hlsl(
+#if EFFECT == 52
+/// A rose seen from above, 1 in radius, premultiplied. `open` from 0 to 1.
+float4 rose(float2 p, float open, float px, float turn)
+{
+    float4 sum = 0;
+    float way = atan2(p.y, p.x), far = length(p);
+    [loop] for (int l = 0; l < 6; ++l) {
+        float r = (1 - 0.155 * l) * saturate(open * 1.9 - 0.16 * (5 - l)), petals = l < 3 ? 2.5 : 1.5;
+        float a = way + turn + l * 1.1, rim = r * (0.80 + 0.20 * sqrt(abs(cos(a * petals)))) + 1e-4;
+        float3 skin = lerp(float3(0.38, 0.0, 0.03), float3(0.95, 0.08, 0.13), pow(saturate(far / rim), 2.5));
+        skin *= (0.74 + 0.26 * abs(cos(a * petals))) * (1.05 - 0.06 * l);
+        skin += float3(0.30, 0.10, 0.10) * smoothstep(0.90, 1, far / rim);
+        float in1 = saturate(0.5 - (far - rim) / px) * step(0.01, r);
+        sum = onto(sum, float4(0, 0, 0, 0.40) * exp(-max(far - rim, 0) * 14) * step(0.01, r) * (l ? 1 : 0.6) * smoothstep(1.5, 1, far));
+        sum = onto(sum, float4(saturate(skin), 1) * in1);
+    }
+    return sum;
+}
+#endif
+
+#if EFFECT == 58
+float pentagon(float2 p)      // the distance of its side from the middle
+{
+    float a = atan2(p.x, -p.y), k = PI2 / 5;
+    return cos(a - round(a / k) * k) * length(p);
+}
+#endif
+
+#if EFFECT == 61
+/// Distance to the strokes of a small drawing about 1 high.
+float doodle(float2 p, int kind)
+{
+    float g = 9;
+    float2 m = float2(abs(p.x), p.y);
+    if (kind == 0) {                               // a tree
+        [unroll] for (int i = 0; i < 3; ++i) {
+            float y = -0.42 + 0.22 * i, w = 0.16 + 0.08 * i;
+            g = min(g, min(stroke(m, float2(0.03 * i, y), float2(w, y + 0.26)), stroke(m, float2(w, y + 0.26), float2(0.03 * (i + 1), y + 0.24))));
+        }
+        g = min(g, min(stroke(m, float2(0.06, 0.28), float2(0.06, 0.44)), stroke(m, float2(0, 0.44), float2(0.06, 0.44))));
+        g = min(g, min(abs(length(p - float2(0.07, 0.10)) - 0.025), abs(length(p - float2(-0.06, -0.12)) - 0.025)));
+    } else if (kind == 1) {                        // a cane
+        float2 q = p - float2(0, -0.22);
+        g = q.y < 0 ? abs(abs(length(q) - 0.17) - 0.055) : min(abs(abs(q.x + 0.17) - 0.055) + max(q.y - 0.62, 0), abs(abs(q.x - 0.17) - 0.055) + max(q.y - 0.08, 0));
+        [unroll] for (int i = 0; i < 5; ++i) g = min(g, stroke(p, float2(-0.225, -0.10 + 0.11 * i), float2(-0.115, -0.15 + 0.11 * i)));
+    } else if (kind == 2) {                        // a star
+        float a = atan2(p.x, -p.y), k = PI2 / 5, r = length(p);
+        a = abs(a - round(a / k) * k);
+        g = stroke(r * float2(sin(a), cos(a)), float2(0, 0.42), 0.19 * float2(sin(k / 2), cos(k / 2)));
+    } else if (kind == 3) {                        // a present
+        g = min(abs(box(p - float2(0, 0.12), float2(0.32, 0.26), 0.01)), min(abs(p.x) + max(abs(p.y - 0.12) - 0.26, 0), abs(p.y - 0.02) + max(m.x - 0.32, 0)));
+        g = min(g, abs(length((m - float2(0.12, -0.24)) * float2(0.8, 1.2)) - 0.10));
+    } else if (kind == 4) {                        // his hat
+        g = min(abs(box(p - float2(0, 0.24), float2(0.36, 0.07), 0.07)), abs(length(p - float2(0.34, -0.06)) - 0.07));
+        g = min(g, min(stroke(p, float2(-0.28, 0.17), float2(-0.06, -0.32)), stroke(p, float2(-0.06, -0.32), float2(0.16, -0.30))));
+        g = min(g, min(stroke(p, float2(0.16, -0.30), float2(0.33, -0.13)), min(stroke(p, float2(0.28, 0.17), float2(0.14, -0.12)), stroke(p, float2(0.14, -0.12), float2(0.28, -0.03)))));
+    } else {                                       // a snowflake
+        float a = atan2(p.y, p.x), k = PI2 / 6, r = length(p);
+        a = abs(a - round(a / k) * k);
+        float2 q = r * float2(cos(a), sin(a));
+        g = min(stroke(q, 0, float2(0.42, 0)), min(stroke(q, float2(0.20, 0), float2(0.29, 0.09)), stroke(q, float2(0.30, 0), float2(0.37, 0.07))));
+    }
+    return g;
+}
+#endif
+
+#if EFFECT == 64
+/// The inside of a long box whose sides all show the picture, turned about its upright axis; at rest one side fills the view.
+float4 revolving(float2 d, float angle, float back1, float tilt)
+{
+    static const float FOCUS = 1.5;
+    float3 size = float3(aspect, 1, aspect) / 2, from = float3(0, 0, -size.z - FOCUS - back1), way = normalize(float3(d, FOCUS));
+    from.z += size.z;                              // tilted about its front, so that it stays in the middle
+    from.yz = turned(from.yz, -tilt);
+    way.yz = turned(way.yz, -tilt);
+    from.z -= size.z;
+    from.xz = turned(from.xz, angle);
+    way.xz = turned(way.xz, angle);
+    float3 lean = float3(way.x < 0 ? -1 : 1, way.y < 0 ? -1 : 1, way.z < 0 ? -1 : 1), slope = max(abs(way), 1e-5) * lean;
+    float3 first = (-lean * size - from) / slope, last = (lean * size - from) / slope;
+    float enter = max(first.x, max(first.y, first.z));
+    if (enter > min(last.x, min(last.y, last.z))) return 0;
+    float3 hit = from + way * enter, n = -lean * step(enter, first);
+    if (n.y != 0) return float4(float3(0.10, 0.11, 0.14), 1);
+    float light = lerp(0.35, 1, pow(saturate(dot(-way, n)), 0.7));
+    float4 print = small(back(float2(hit.z * n.x - hit.x * n.z, hit.y)), misc.w);
+    return float4(print.rgb * lerp(1, light, saturate(back1 * 6)), print.a);
+}
+#endif
+
 float4 effect(float2 uv)
 {
     float4 s = at(uv);
     float3 c = plain(s);
     float2 d = square(uv);
     float3 o = c;
+)hlsl";
 
+/// Effects 1 to 34. The others are in MoreEffectShaders.h, because all together would be too long for one string.
+inline constexpr char kEffects[] = R"hlsl(
 #if EFFECT == 1    // grainy crackle: film with coarse grain, dust, scratches and fine cracks that jump about
     float beat = tick(14);
     float3 film = lerp(luma(c), c, 0.72) * float3(1.03, 0.98, 0.90);
@@ -737,7 +927,7 @@ R"hlsl(
     o = lerp(c, lerp(metal, saturate(pane), lead), ease(amount * 1.1));
 
 #elif EFFECT == 32  // polaroid sway: an instant photo hangs on a string and swings
-    float w = min(0.70, aspect * 0.62) * lerp(0.80, 1.06, amount), hang = max(0.02, 0.42 - 0.6 * w);  // the string is lower for a small one
+    float w = min(0.66, aspect * 0.62) * lerp(0.80, 1.06, amount), hang = max(0.065, 0.42 - 0.6 * w);  // the string is lower for a small one
     float angle = 0.17 * sin(time * PI2 / 2.5) + 0.10 * exp(-time * 2) * sin(time * 9);
     float2 nail = float2(0, hang - 0.64), p = turned(d - nail, angle) - float2(0, 0.17 + 0.6 * w);
     float4 shown = backdrop(d);
@@ -812,6 +1002,9 @@ R"hlsl(
     float ember = length(m - float2(0.20, -0.07));
     o = screened(o, float3(1, 0.13, 0.04) * amount * (0.35 + 0.65 * pulse) * (1.2 * exp(-ember * ember * 700) + 0.55 * exp(-ember * 9)));
 #endif
+)hlsl";
+
+inline constexpr char kEffectEnd[] = R"hlsl(
     return float4(saturate(o) * s.a, s.a);
 }
 

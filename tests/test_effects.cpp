@@ -125,6 +125,24 @@ private slots:
         }
     }
 
+    void noLineThroughTheMiddle()
+    {
+        // With an odd size there are pixels exactly in the middle, where sums such as atan2(0, 0) have no result and come out black.
+        QImage grey(201, 113, QImage::Format_RGB32);
+        grey.fill(QColor(180, 180, 180));
+        for (const auto& info : effectInfos()) {
+            for (const double t : {0.4, 1.23, 1.9}) {
+                const QImage out = m_compositor->effectFrame({.type = info.type, .amount = info.amount}, t, grey).convertToFormat(QImage::Format_RGB32);
+                QCOMPARE(out.size(), grey.size());
+                const auto hole = [&](QPoint at, QPoint next) { return qGray(out.pixel(at)) == 0 && qGray(out.pixel(at + next)) > 25 && qGray(out.pixel(at - next)) > 25; };
+                int down = 0, across = 0;
+                for (int y = 0; y < out.height(); ++y) down += hole({out.width() / 2, y}, {1, 0});
+                for (int x = 0; x < out.width(); ++x) across += hole({x, out.height() / 2}, {0, 1});
+                QVERIFY2(down < 6 && across < 6, qPrintable(QStringLiteral("%1 at %2 s: %3 black pixels down, %4 across").arg(info.name).arg(t).arg(down).arg(across)));
+            }
+        }
+    }
+
     void transparencyIsKept()
     {
         QImage half(200, 200, QImage::Format_ARGB32_Premultiplied);
@@ -237,9 +255,17 @@ private slots:
 
     void previews()
     {
-        const auto previews = EffectPreviews::render({160, 90});
-        QCOMPARE(previews.frames.size(), effectInfos().size());
-        for (const auto& info : effectInfos()) QCOMPARE(previews.frames[info.type].size(), EffectPreviews::kFrames);
+        QList<EffectType> types;
+        EffectPreviews::render({160, 90}, [&](const EffectPreviews& one) {
+            types.append(one.type);
+            return one.frames.size() == EffectPreviews::kFrames && one.frames[0].size() == QSize(160, 90);
+        });
+        QCOMPARE(types.size(), effectInfos().size());
+        for (int i = 0; i < types.size(); ++i) QCOMPARE(types[i], effectInfos()[i].type);
+        // It stops when nobody wants any more.
+        int made = 0;
+        EffectPreviews::render({160, 90}, [&](const EffectPreviews&) { return ++made < 3; });
+        QCOMPARE(made, 3);
     }
 
     void contactSheet()

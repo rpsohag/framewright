@@ -6,6 +6,7 @@
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QPainterPath>
+#include <thread>
 
 namespace fw {
 
@@ -60,29 +61,31 @@ QImage EffectPreviews::scene(QSize size)
     return img;
 }
 
-EffectPreviews EffectPreviews::render(QSize size)
+void EffectPreviews::render(QSize size, const std::function<bool(EffectPreviews)>& ready)
 {
     QElapsedTimer clock;
     clock.start();
-    EffectPreviews out;
     QString error;
     auto device = D3DDevice::create(&error);
     const auto compositor = device ? Compositor::create(std::move(device), &error) : nullptr;
     if (!compositor) {
         qCWarning(lcRender) << "No effect previews:" << error;
-        return out;
+        return;
     }
-    Compositor::prepareEffects();
+    const std::jthread compiling([](std::stop_token stop) { Compositor::prepareEffects(stop); });
     // Larger than needed and then scaled down, or fine lines and grain would look coarser than they are.
     const QImage picture = scene(size * 3);
-    for (const auto& info : effectInfos())
+    for (const auto& info : effectInfos()) {
+        EffectPreviews one{.type = info.type};
         for (int f = 0; f < kFrames; ++f) {
             const QImage img = compositor->effectFrame({.type = info.type, .amount = info.amount}, f * kFrameSeconds, picture);
             if (img.isNull()) break;
-            out.frames[info.type].append(img.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32));
+            // Two bytes for a pixel instead of four, because there are thousands of these.
+            one.frames.append(img.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB16, Qt::PreferDither));
         }
+        if (!ready(std::move(one))) return;
+    }
     qCInfo(lcRender) << "Effect previews took" << clock.elapsed() << "ms";
-    return out;
 }
 
 } // namespace fw

@@ -5,6 +5,7 @@
 #include "render/ClipLayout.h"
 #include "render/ColorTable.h"
 #include "render/EffectShaders.h"
+#include "render/MoreEffectShaders.h"
 #include "render/Shaders.h"
 #include "timeline/EditOps.h"
 
@@ -15,6 +16,7 @@
 #include <atomic>
 #include <cmath>
 #include <d3dcompiler.h>
+#include <future>
 #include <thread>
 
 namespace fw {
@@ -54,21 +56,28 @@ void yuvMatrix(const GpuPicture& pic, float (&m)[3][4])
 ComPtr<ID3DBlob> effectCode(EffectType type)
 {
     static QMutex mutex;
-    static std::map<EffectType, ComPtr<ID3DBlob>> compiled;
+    static std::map<EffectType, std::shared_future<ComPtr<ID3DBlob>>> compiled;
+    std::promise<ComPtr<ID3DBlob>> mine;
     {
-        const QMutexLocker lock(&mutex);
-        if (const auto it = compiled.find(type); it != compiled.end()) return it->second;
+        QMutexLocker lock(&mutex);
+        if (const auto it = compiled.find(type); it != compiled.end()) {
+            const auto other = it->second; // done, or being made on another thread
+            lock.unlock();
+            return other.get();
+        }
+        compiled[type] = mine.get_future().share();
     }
     const QByteArray number = QByteArray::number(int(type));
     const D3D_SHADER_MACRO defines[] = {{"EFFECT", number.constData()}, {nullptr, nullptr}};
+    const QByteArray source = QByteArray(kEffectTools) + (int(type) < kFirstMoreEffect ? kEffects : kMoreEffects) + kEffectEnd;
     ComPtr<ID3DBlob> code, messages;
-    const HRESULT hr = D3DCompile(kEffectSource, sizeof kEffectSource - 1, "effects.hlsl", defines, nullptr, "psEffect", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &messages);
+    const HRESULT hr = D3DCompile(source.constData(), SIZE_T(source.size()), "effects.hlsl", defines, nullptr, "psEffect", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &messages);
     if (FAILED(hr)) {
         qCCritical(lcRender) << "Effect shader" << int(type) << (messages ? QString::fromUtf8(static_cast<const char*>(messages->GetBufferPointer())) : hresultString(hr));
         code.Reset();
     }
-    const QMutexLocker lock(&mutex);
-    return compiled[type] = code;
+    mine.set_value(code);
+    return code;
 }
 
 } // namespace
@@ -187,14 +196,14 @@ void Compositor::ensureLayers(int w, int h)
     m_layerB = RenderTarget::create(m_d3d.device.Get(), w, h);
 }
 
-void Compositor::prepareEffects()
+void Compositor::prepareEffects(std::stop_token stop)
 {
-    std::atomic<int> next = 1;
+    std::atomic<int> next = 0;
     std::vector<std::jthread> workers;
     for (unsigned i = 0; i < std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u); ++i)
-        workers.emplace_back([&next] {
+        workers.emplace_back([&next, &stop] {
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-            for (int type; (type = next++) < kEffectCount;) (void)effectCode(EffectType(type));
+            for (int i; !stop.stop_requested() && (i = next++) < effectInfos().size();) (void)effectCode(effectInfos()[i].type);
         });
 }
 

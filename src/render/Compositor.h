@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <stop_token>
 #include <vector>
 
 namespace fw {
@@ -34,7 +35,7 @@ public:
     /// A picture with one effect on it, `seconds` after it started.
     [[nodiscard]] QImage effectFrame(const Effect& effect, double seconds, const QImage& picture);
     /// Compiles all effects, for any compositor, on several threads. Without this each is compiled when it is first shown.
-    static void prepareEffects();
+    static void prepareEffects(std::stop_token stop = {});
     /// Splits a BGRA target into NV12-style luma and half-size chroma planes for the encoder.
     void convertToYuv(const RenderTarget& src, const RenderTarget& luma, const RenderTarget& chroma);
 
