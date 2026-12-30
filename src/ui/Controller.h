@@ -48,6 +48,7 @@ public:
         TimeUs start = 0;
         bool automatic = false; ///< use the normal "add at playhead" rules instead
         std::optional<QPointF> position = std::nullopt; ///< of the picture; as Clip::posX and posY
+        TimeUs skip = 0; ///< left out at the start of the file
     };
 
     explicit Controller(QObject* parent = nullptr);
@@ -66,6 +67,7 @@ public:
         QAction *undo, *redo, *cut, *copy, *paste, *duplicate, *selectAll, *deselect;
         QAction *split, *trimLeft, *trimRight, *remove, *rippleDelete, *detachAudio, *normalize, *snap;
         QAction* exportCaptions;
+        QAction* recordVoice;   ///< likewise
         QAction* removeSilence; ///< connected by the main window
         QAction *keyframe, *previousKeyframe, *nextKeyframe;
         QAction *addText, *addVideoTrack, *addAudioTrack;
@@ -86,6 +88,9 @@ public:
 
     /// Puts a sound from the built-in library on the timeline as soon as its file is ready; at the playhead by default.
     void addSound(const QString& soundId, const std::optional<Placement>& where = std::nullopt);
+
+    /// Puts a new recording on an audio track with room for it.
+    void addRecording(const QString& path, TimeUs start, TimeUs skip);
 
     /// Puts a sticker from the built-in library over the video; at the playhead, in the middle, by default.
     void addSticker(const QString& stickerId, const std::optional<Placement>& where = std::nullopt);

@@ -19,6 +19,7 @@ add_library(fw_ui STATIC
     Theme.cpp Theme.h
     TimelinePanel.cpp TimelinePanel.h
     TimelineView.cpp TimelineView.h
+    VoiceDialog.cpp VoiceDialog.h
     Widgets.cpp Widgets.h
     ${CMAKE_SOURCE_DIR}/resources/theme.qrc)
 set_target_properties(fw_ui PROPERTIES AUTORCC ON)

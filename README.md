@@ -52,6 +52,8 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    and the clips after it on the track move along.
    To animate a clip, press the diamond next to **Keyframes** (Ctrl+K), move the playhead, and change its position, size,
    rotation or opacity: it moves from one keyframe to the next. Drag the diamonds on the clip to change the times.
+   To speak over the video, open **Audio** and press **Record voice-over**: the video plays from the playhead while you talk, and
+   your voice lands on an audio track in time with the picture. Recordings are kept in your Music folder, under Framewright.
    To cut the pauses out of a talk, choose **Clip > Remove silent parts** or its button above the timeline: it marks them,
    lets you set what counts as silence, and removes them from all tracks together, so sound, pictures and texts stay in step.
 4. Drag a transition to a cut, or click one to add it at the cut nearest the playhead. Transitions sit in their own row
@@ -106,8 +108,8 @@ to restore them on the next start.
 
 ## Limits
 
-- **Not available:** animated stickers, echo removal, captions from
-  speech, nested sequences, and recording. The program does not show buttons for them.
+- **Not available:** animated stickers, echo removal, captions from speech, and nested
+  sequences. The program does not show buttons for them.
 - Export is H.264 video with AAC audio in MP4, 8-bit standard dynamic range. HDR footage is converted with a simple tone
   curve that has not been checked against reference footage.
 - Automatic export tries the encoders of NVIDIA, Intel and AMD graphics cards, then Media Foundation, then software. Only
@@ -123,6 +125,7 @@ to restore them on the next start.
 | Logs, backups, thumbnail and metadata database | `%LOCALAPPDATA%\Framewright` (Help > Open log folder) |
 | Built-in sounds, made the first time you play or use one | `%LOCALAPPDATA%\Framewright\sounds` (about 100 MB if you use them all; can be deleted, and is made again when needed) |
 | Built-in stickers, made the first time you use one | `%LOCALAPPDATA%\Framewright\stickers` (can be deleted, and is made again when needed) |
+| Voice-over recordings | `Framewright` in your Music folder |
 | Window layout and preferences | `HKEY_CURRENT_USER\Software\Framewright` |
 
 Your media files are never changed.

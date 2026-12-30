@@ -1,5 +1,6 @@
 // Developer tool: opens the real window with some media and saves pictures of it in several states.
 // Usage: screenshots <output folder> <video> <video> <audio> <image> [part of a picture's name, to take only those]
+#include "preview/AudioInput.h"
 #include "render/TransitionPreviews.h"
 #include "ui/ExportDialog.h"
 #include "ui/MainWindow.h"
@@ -9,6 +10,7 @@
 #include "ui/Theme.h"
 #include "ui/TimelinePanel.h"
 #include "ui/TimelineView.h"
+#include "ui/VoiceDialog.h"
 
 #include <QApplication>
 #include <QImage>
@@ -133,6 +135,12 @@ int main(int argc, char** argv)
     c.engine.seek(c.session.project().clip(clipOf(0))->start + 3 * kSecond);
     shoot(w, out + "3f-keyframes.png");
     c.session.undo();
+    {
+        AudioInput::substitute = [] { return nullptr; }; // no picture is worth listening in
+        VoiceDialog d(&c, &w);
+        d.show();
+        shoot(d, out + "3i-voice.png");
+    }
     {
         SilenceDialog d(&c, &w);
         d.show();

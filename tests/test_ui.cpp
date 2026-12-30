@@ -1,4 +1,6 @@
 #include "core/ProjectFile.h"
+#include "media/AudioDecoder.h"
+#include "preview/AudioInput.h"
 #include "ui/ExportDialog.h"
 #include "ui/Inspector.h"
 #include "ui/MainWindow.h"
@@ -11,6 +13,7 @@
 #include "ui/Theme.h"
 #include "ui/TimelinePanel.h"
 #include "ui/TimelineView.h"
+#include "ui/VoiceDialog.h"
 #include "ui/Widgets.h"
 
 #include <QCheckBox>
@@ -31,12 +34,35 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QThread>
 #include <QToolButton>
 #include <QUrl>
 
 using namespace fw;
 
 static QString media(const char* name) { return qEnvironmentVariable("FRAMEWRIGHT_TEST_MEDIA") + "/" + name; }
+
+/// Beeps for a moment each time the video is half a second into a second, as somebody would who watches it.
+class Beeper : public AudioInput {
+public:
+    explicit Beeper(PlaybackEngine& e) : m_engine(e), m_heard(clock()) {}
+    bool read(std::vector<float>& samples, TimeUs& time) override
+    {
+        QThread::msleep(10);
+        const TimeUs now = clock(), at = m_engine.position();
+        time = m_heard;
+        samples.assign(std::size_t((now - m_heard) * 48 / 1000), 0.0f);
+        if (m_engine.isPlaying())
+            for (std::size_t i = 0; i < samples.size(); ++i)
+                if ((at - now + time + TimeUs(i) * 1000 / 48) % kSecond / 100000 == 5) samples[i] = i % 40 < 20 ? 0.5f : -0.5f;
+        m_heard += TimeUs(samples.size()) * 1000 / 48;
+        return true;
+    }
+
+private:
+    PlaybackEngine& m_engine;
+    TimeUs m_heard;
+};
 
 /// Drives the real window with mouse and keyboard events, as a user would.
 class TestUi : public QObject {
@@ -834,6 +860,63 @@ private slots:
         QCOMPARE(project().clip(id)->duration, length);
         c.session.select({still});
         QVERIFY(!row->isVisible());
+    }
+
+    void recordsVoiceInTime()
+    {
+        importAll({media("counter.mp4")});
+        auto& c = m_window->controller();
+        c.addAssetsToTimeline({assetId("counter.mp4")});
+        AudioInput::substitute = [&] { return std::make_unique<Beeper>(c.engine); };
+        const auto restore = qScopeGuard([] { AudioInput::substitute = nullptr; VoiceDialog::countdown = 3; });
+        VoiceDialog::countdown = 0;
+        c.engine.setMuted(false);
+        c.engine.setVolume(0);
+        c.engine.seek(kSecond);
+        const auto during = [&](int ms, const std::function<void(VoiceDialog*)>& stop) {
+            QTimer::singleShot(0, this, [&, ms, stop] {
+                auto* d = qobject_cast<VoiceDialog*>(QApplication::activeModalWidget());
+                QVERIFY(d);
+                auto* record = d->findChild<QPushButton*>("primary");
+                record->click();
+                QVERIFY(c.engine.isPlaying() && c.engine.isMuted());
+                QTest::qWait(ms);
+                stop(d);
+            });
+            c.actions.recordVoice->trigger();
+        };
+        QSignalSpy done(&c.media, &MediaService::importsFinished);
+        during(1100, [](VoiceDialog* d) { d->findChild<QPushButton*>("primary")->click(); });
+        QVERIFY(!c.engine.isPlaying() && !c.engine.isMuted());
+        QVERIFY(done.count() || done.wait(10000));
+        const auto& sound = project().tracks.last();
+        QCOMPARE(sound.clips.size(), 1);
+        const Clip clip = sound.clips[0];
+        QVERIFY(clip.start >= kSecond && clip.start < kSecond + kSecond / 4);
+        QVERIFY(clip.duration > 3 * kSecond / 4 && clip.duration < 2 * kSecond);
+        const QString path = project().asset(clip.assetId)->path;
+        QVERIFY(QFileInfo(path).path() == QFileInfo(VoiceDialog::folder()).filePath());
+        // The beep has to be heard half a second into the second.
+        const auto decoder = AudioDecoder::open(path, nullptr);
+        std::vector<float> all(2 * std::size_t(timeToSample(clip.duration)));
+        decoder->read(timeToSample(clip.sourceIn), int(all.size() / 2), all.data());
+        const auto first = std::find_if(all.cbegin(), all.cend(), [](float s) { return std::abs(s) > 0.2f; }) - all.cbegin();
+        const TimeUs heard = clip.start + sampleToTime(first / 2);
+        QVERIFY2(std::abs(heard - (kSecond + kSecond / 2)) < 40000, qPrintable(QString::number(heard)));
+
+        // Discarding leaves nothing behind; Escape keeps what was said.
+        const auto files = [] { return QDir(VoiceDialog::folder()).entryList(QDir::Files).size(); };
+        const auto before = files();
+        c.engine.seek(0);
+        during(200, [](VoiceDialog* d) { d->findChild<QPushButton*>("voiceCancel")->click(); });
+        QCOMPARE(files(), before);
+        QCOMPARE(project().tracks.last().clips.size(), 1);
+        c.engine.seek(0);
+        done.clear();
+        during(300, [](VoiceDialog* d) { QTest::keyClick(d, Qt::Key_Escape); });
+        QCOMPARE(files(), before + 1);
+        QVERIFY(done.count() || done.wait(10000));
+        QVERIFY(c.media.pendingImports() == 0);
     }
 
     void removeSilentParts()

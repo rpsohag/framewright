@@ -57,6 +57,7 @@ public:
 
     void setVolume(double volume) { m_volume = float(volume); }
     void setMuted(bool muted) { m_muted = muted; }
+    [[nodiscard]] bool isMuted() const { return m_muted; }
     [[nodiscard]] float outputGain() const { return m_muted ? 0.0f : m_volume.load(); } ///< 0 while muted
 
     /// Where the picture sits inside a view of the given size: with a margin around it, or as large as fits.

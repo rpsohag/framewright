@@ -145,6 +145,11 @@ AudioPage::AudioPage(Controller* c, QAction* importAction, QWidget* parent) : QW
     hint->setWordWrap(true);
     l->addWidget(hint);
     l->addWidget(pages, 1);
+    auto* voice = new QPushButton(theme::icon("mic"), "Record voice-over");
+    voice->setObjectName("recordVoice");
+    voice->setToolTip(c->actions.recordVoice->toolTip());
+    connect(voice, &QPushButton::clicked, c->actions.recordVoice, &QAction::trigger);
+    l->addWidget(voice);
     auto* own = new QPushButton(theme::icon("import"), "Import your own audio");
     own->setToolTip(importAction->toolTip());
     connect(own, &QPushButton::clicked, importAction, &QAction::trigger);

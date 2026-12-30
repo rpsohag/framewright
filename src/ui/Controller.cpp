@@ -175,6 +175,8 @@ void Controller::createActions()
     A.exportCaptions = make("caption", QString::fromUtf8("Export captions…"), {}, [] {});
     A.exportCaptions->setToolTip("Save all captions as a subtitle file (SRT or VTT), for example for YouTube");
     A.normalize->setToolTip("Set the volume so that the loudest moment is just below the maximum");
+    A.recordVoice = make("mic", QString::fromUtf8("Record voice-over…"), {}, [] {});
+    A.recordVoice->setToolTip("Speak while watching the video");
     A.removeSilence = make("silence", QString::fromUtf8("Remove silent parts…"), {}, [] {});
     A.removeSilence->setToolTip("Cut the pauses out of speech, on all tracks together");
     A.keyframe = make("keyframe", "Add or remove keyframe", {QKeySequence(Qt::CTRL | Qt::Key_K)}, [this] { toggleKeyframe(); });
@@ -331,6 +333,11 @@ void Controller::addSound(const QString& soundId, const std::optional<Placement>
     sounds.prepare(soundId);
 }
 
+void Controller::addRecording(const QString& path, TimeUs start, TimeUs skip)
+{
+    importFiles({path}, Placement{.start = start, .automatic = true, .skip = skip});
+}
+
 void Controller::addSticker(const QString& stickerId, const std::optional<Placement>& where)
 {
     const auto* s = StickerLibrary::find(stickerId);
@@ -409,6 +416,10 @@ QString Controller::insertAsset(Project& p, const MediaAsset& a, const Placement
     const Project untouched;
     if (!hasVideo && p.width == untouched.width && p.height == untouched.height && p.fps == untouched.fps) ops::adoptFormat(p, a);
     Clip clip = ops::makeAssetClip(p, a);
+    if (where.skip > 0 && where.skip < clip.duration) {
+        clip.sourceIn = where.skip;
+        clip.duration = std::max(roundToFrame(clip.duration - where.skip, p.fps), frameDuration(p.fps));
+    }
     if (where.position) {
         clip.posX = where.position->x();
         clip.posY = where.position->y();

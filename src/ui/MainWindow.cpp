@@ -12,6 +12,7 @@
 #include "ui/SilenceDialog.h"
 #include "ui/Theme.h"
 #include "ui/TimelinePanel.h"
+#include "ui/VoiceDialog.h"
 #include "ui/TimelineView.h"
 #include "ui/Widgets.h"
 
@@ -141,7 +142,11 @@ void MainWindow::createMenus()
     clip->addSeparator();
     clip->addActions({A.detachAudio, A.normalize, A.addText});
     clip->addSeparator();
-    clip->addAction(A.removeSilence);
+    clip->addActions({A.recordVoice, A.removeSilence});
+    connect(A.recordVoice, &QAction::triggered, this, [this] {
+        m_c.engine.pause();
+        VoiceDialog(&m_c, this).exec();
+    });
     connect(A.removeSilence, &QAction::triggered, this, [this] {
         m_c.engine.pause();
         SilenceDialog d(&m_c, this);
@@ -216,7 +221,7 @@ void MainWindow::createMenus()
 
     // Shortcuts keep working whatever menu or panel is showing.
     addActions({m_new, m_open, m_save, m_saveAs, m_import, m_export});
-    addActions({A.undo, A.redo, A.cut, A.copy, A.paste, A.duplicate, A.selectAll, A.deselect, A.split, A.trimLeft, A.trimRight, A.remove, A.rippleDelete, A.detachAudio, A.normalize, A.snap, A.addText, A.removeSilence, A.keyframe, A.previousKeyframe, A.nextKeyframe,
+    addActions({A.undo, A.redo, A.cut, A.copy, A.paste, A.duplicate, A.selectAll, A.deselect, A.split, A.trimLeft, A.trimRight, A.remove, A.rippleDelete, A.detachAudio, A.normalize, A.snap, A.addText, A.recordVoice, A.removeSilence, A.keyframe, A.previousKeyframe, A.nextKeyframe,
                 A.addVideoTrack, A.addAudioTrack, A.playPause, A.previousFrame, A.nextFrame, A.back, A.forward, A.toStart, A.toEnd, A.zoomIn, A.zoomOut, A.zoomFit, A.playFullScreen, A.playerWindow});
 }
 

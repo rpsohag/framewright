@@ -97,9 +97,11 @@ add_library(fw_engine STATIC
     src/render/Equalizer.cpp src/render/Equalizer.h
     src/render/Shaders.h
     src/render/SourceCache.cpp src/render/SourceCache.h
+    src/preview/AudioInput.cpp src/preview/AudioInput.h
     src/preview/AudioOutput.cpp src/preview/AudioOutput.h
     src/preview/PlaybackEngine.cpp src/preview/PlaybackEngine.h
     src/preview/SoundPlayer.cpp src/preview/SoundPlayer.h
+    src/preview/VoiceRecorder.cpp src/preview/VoiceRecorder.h
     src/export/Exporter.cpp src/export/Exporter.h)
 target_link_libraries(fw_engine PUBLIC fw_media d3d11 dxgi d3dcompiler ole32 avrt)
 
