@@ -17,7 +17,7 @@
 
 namespace fw {
 
-/// A tile that can be clicked to apply or dragged to the timeline.
+/// A tile that can be clicked to apply or, if it has a MIME type, dragged to the timeline.
 class PresetTile : public QAbstractButton {
 public:
     PresetTile(const QString& name, QString mimeType, int value, std::function<void(QPainter&, QRectF)> draw)
@@ -37,14 +37,17 @@ public:
         });
     }
     /// Shows one of the frames, and plays them all while the mouse is over the tile, resting on the last if `hold`.
-    void setFrames(const QList<QImage>& frames, double still = 0.4, bool hold = true)
+    /// They cover the tile, unless `whole`.
+    void setFrames(const QList<QImage>& frames, double still = 0.4, bool hold = true, bool whole = false)
     {
         m_frames = frames;
+        m_whole = whole;
         m_still = still;
         m_hold = hold ? 7 : 0;
         m_frames.removeIf([](const QImage& i) { return i.isNull(); });
         update();
     }
+    [[nodiscard]] const QList<QImage>& frames() const { return m_frames; }
     /// Marks it as being in use.
     void setOn(bool on)
     {
@@ -70,7 +73,7 @@ protected:
         } else {
             const auto last = m_frames.size() - 1;
             const QImage& img = m_frames[m_timer.isActive() ? std::min<qsizetype>(m_frame, last) : qsizetype(std::lround(double(last) * m_still))];
-            const QSizeF s = QSizeF(img.size()).scaled(box.size(), Qt::KeepAspectRatioByExpanding);
+            const QSizeF s = QSizeF(img.size()).scaled(box.size(), m_whole ? Qt::KeepAspectRatio : Qt::KeepAspectRatioByExpanding);
             p.drawImage(QRectF(box.center() - QPointF(s.width() / 2, s.height() / 2), s), img);
         }
         p.restore();
@@ -110,7 +113,7 @@ protected:
     }
     void mouseMoveEvent(QMouseEvent* e) override
     {
-        if (!(e->buttons() & Qt::LeftButton) || (e->pos() - m_press).manhattanLength() < QApplication::startDragDistance()) return;
+        if (m_mime.isEmpty() || !(e->buttons() & Qt::LeftButton) || (e->pos() - m_press).manhattanLength() < QApplication::startDragDistance()) return;
         setDown(false);
         QDrag drag(this);
         auto* m = new QMimeData;
@@ -129,6 +132,7 @@ private:
     int m_hold = 7;
     double m_still = 0.4;
     bool m_on = false;
+    bool m_whole = false;
     QList<QImage> m_frames;
     QTimer m_timer;
     int m_frame = 0;

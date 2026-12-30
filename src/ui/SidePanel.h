@@ -13,12 +13,12 @@ namespace fw {
 
 class Controller;
 
-/// Left side: an icon rail switching between media, sounds, stickers, effects, filters, text presets, captions and transitions.
+/// Left side: an icon rail switching between media, templates, sounds, stickers, effects, filters, text presets, captions and transitions.
 class SidePanel : public QFrame {
     Q_OBJECT
 public:
     SidePanel(Controller* c, QAction* importAction, QWidget* parent = nullptr);
-    enum Page { Media, Audio, Stickers, Effects, Filters, Text, Captions, Transitions };
+    enum Page { Media, Templates, Audio, Stickers, Effects, Filters, Text, Captions, Transitions };
     void showPage(int page);
 
 private:

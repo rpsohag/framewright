@@ -5,9 +5,11 @@
 #include "ui/ExportDialog.h"
 #include "ui/MainWindow.h"
 #include "ui/PlayerWindow.h"
+#include "ui/PresetTile.h"
 #include "ui/SidePanel.h"
 #include "ui/SilenceDialog.h"
 #include "ui/SpeechDialog.h"
+#include "ui/TemplateDialog.h"
 #include "ui/Theme.h"
 #include "ui/TimelinePanel.h"
 #include "ui/TimelineView.h"
@@ -154,6 +156,14 @@ int main(int argc, char** argv)
         c.mark({{kSecond, 2 * kSecond}, {4 * kSecond, 5 * kSecond}, {7 * kSecond, 7 * kSecond + kSecond / 2}});
         shoot(d, out + "3g-silence.png");
         shoot(w, out + "3h-silence-marks.png");
+    }
+    w.findChild<SidePanel*>()->showPage(SidePanel::Templates);
+    if (QString("3k-templates.png 3l-template-dialog.png").contains(g_only)) {
+        QTest::qWait(8000); // the previews are made on first use
+        shoot(w, out + "3k-templates.png");
+        TemplateDialog d(&c, *videoTemplate("top-three"), static_cast<PresetTile*>(w.findChild<QAbstractButton*>("template-top-three"))->frames(), &w);
+        d.show();
+        shoot(d, out + "3l-template-dialog.png");
     }
     w.findChild<SidePanel*>()->showPage(SidePanel::Captions);
     c.engine.seek(7 * kSecond);

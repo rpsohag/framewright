@@ -55,7 +55,8 @@ add_library(fw_core STATIC
     src/core/ProjectFile.cpp src/core/ProjectFile.h
     src/core/Types.cpp src/core/Types.h
     src/timeline/EditOps.cpp src/timeline/EditOps.h
-    src/timeline/Silence.cpp src/timeline/Silence.h)
+    src/timeline/Silence.cpp src/timeline/Silence.h
+    src/timeline/Templates.cpp src/timeline/Templates.h)
 target_link_libraries(fw_core PUBLIC fw_options Qt6::Core Qt6::Gui Qt6::Sql)
 
 # Built-in music and sound effects, synthesized on first use.
@@ -98,6 +99,7 @@ add_library(fw_engine STATIC
     src/render/Equalizer.cpp src/render/Equalizer.h
     src/render/Shaders.h
     src/render/SourceCache.cpp src/render/SourceCache.h
+    src/render/TemplatePreviews.cpp src/render/TemplatePreviews.h
     src/preview/AudioInput.cpp src/preview/AudioInput.h
     src/preview/AudioOutput.cpp src/preview/AudioOutput.h
     src/preview/PlaybackEngine.cpp src/preview/PlaybackEngine.h

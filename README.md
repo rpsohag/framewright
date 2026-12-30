@@ -1,7 +1,7 @@
 # Framewright
 
-A video editor for Windows with a media bin, live preview, multitrack timeline, picture effects, colour filters, built-in
-music, sound effects, stickers and caption styles, and MP4 export.
+A video editor for Windows with a media bin, live preview, multitrack timeline, templates, picture effects, colour
+filters, built-in music, sound effects, stickers and caption styles, and MP4 export.
 Written in C++20 with Qt 6 Widgets, FFmpeg and Direct3D 11. Everything stays on your computer.
 
 ## Build and run
@@ -44,7 +44,13 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
 1. Drop files on the window or press **Import** (Ctrl+I).
 2. Double-click media to add it to the end of the timeline, or drag it to the place you want. Dropping it above or below
    all tracks makes a new track.
-3. Drag clips to move them and drag their edges to trim. Drag the picture in the preview to reposition it, and its
+3. Or let a template do the work: open **Templates** for 26 ready-made videos in 7 categories, such as travel diary, happy
+   birthday, new product, film trailer and merry Christmas. Rest the mouse on one to see it move, and click it to choose
+   your pictures and videos. They are shown in the order you click them. You can also change the words, shape, pace
+   and music, show pictures whole instead of filling the frame, and keep the sound of your videos. The result is on the
+   timeline as ordinary clips, so everything can still be changed, and one Undo removes it. If there is something on the
+   timeline already, the template goes after it.
+4. Drag clips to move them and drag their edges to trim. Drag the picture in the preview to reposition it, and its
    corners to resize it. **Crop** on the right cuts off its sides, for example black bars. For a
    video or picture in front of a green or blue screen, put it on a track above the new background and tick **Remove a
    background colour** under Green screen. The colour is found automatically; the pipette picks another one.
@@ -56,22 +62,22 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    your voice lands on an audio track in time with the picture. Recordings are kept in your Music folder, under Framewright.
    To cut the pauses out of a talk, choose **Clip > Remove silent parts** or its button above the timeline: it marks them,
    lets you set what counts as silence, and removes them from all tracks together, so sound, pictures and texts stay in step.
-4. Drag a transition to a cut, or click one to add it at the cut nearest the playhead. Transitions sit in their own row
+5. Drag a transition to a cut, or click one to add it at the cut nearest the playhead. Transitions sit in their own row
    above the clips. Drag a block to any time over the clips and drag its edges to change its length. It snaps to cuts and
    the playhead; hold Alt to place it freely. Over a cut it blends the two clips, inside a clip it plays as an effect, and
    at the end of the last clip it leads out to black. Fades and wipes need two different pictures, so inside a clip use
    kinds such as Glitch, Flash, Blur or Spin.
-5. Open **Audio** on the left for music and sound effects. Click one to listen, press + to add it at the playhead, or drag it
+6. Open **Audio** on the left for music and sound effects. Click one to listen, press + to add it at the playhead, or drag it
    to the timeline. **Import your own audio** takes MP3, WAV, M4A, FLAC and other files.
-6. Select a clip with sound to edit it on the right: volume, fades, balance and equalizer. **Denoise** takes out steady
+7. Select a clip with sound to edit it on the right: volume, fades, balance and equalizer. **Denoise** takes out steady
    background noise such as hiss, fans and hum; about 50% is a good start. **Normalize** sets the volume for
    you, and **Lower under other sound** keeps background music out of the way of speech. On the timeline, drag the white
    dots at the ends of a clip to fade its sound in and out.
-7. Open **Stickers** for 93 pictures in 10 categories: emoji, love, arrows and marks, social, words, shop and sale, party,
+8. Open **Stickers** for 93 pictures in 10 categories: emoji, love, arrows and marks, social, words, shop and sale, party,
    nature, food and animals. Pick a category or search, then click one to put it over the video at the playhead, or drag it
    to the place you want on the picture. Drag it in the preview to move it and its corners to resize it; rotation and
    opacity are on the right. For stickers of your own, import PNG files with a transparent background.
-8. Open **Effects** for 73 picture effects in 8 categories: retro (such as aged film grain and old TV), movement (cube
+9. Open **Effects** for 73 picture effects in 8 categories: retro (such as aged film grain and old TV), movement (cube
    pop, slow wobble), light (lens flash, neon beam fan), love (heart zoom, red blooms), grids and shapes (grid circus 2,
    pixel splinter), party and seasons (party confetti, frosty snow), frames and art (phone 3x, polaroid fan) and fantasy
    (planet rings, glow wings). Pick a category or search, and rest the mouse on one to see it move. Click it to add it
@@ -79,10 +85,10 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    transitions: drag a block to move it and its edges to make it longer or shorter, also across cuts. Select it to
    change its kind, strength and length on the right; Delete removes it. Each track has room for one effect at a time.
    Clicking or dropping another one in the same place changes its kind.
-9. Open **Filters** for 22 ready-made looks: natural, film, warm and cool, mood, black and white. Click one to give it to the
+10. Open **Filters** for 22 ready-made looks: natural, film, warm and cool, mood, black and white. Click one to give it to the
    selected clips or the one at the playhead, or drag it to a clip; click it again to remove it. **Import LUT** uses the
    colours from a .cube file. The strength is on the right, with brightness, contrast and saturation.
-10. Open **Captions** for 27 styles in 6 categories: basic, word by word, bold and social, glow, playful and elegant. Click one
+11. Open **Captions** for 27 styles in 6 categories: basic, word by word, bold and social, glow, playful and elegant. Click one
    to add a caption at the playhead and type its words on the right, or drag it to the timeline or the picture. In the
    word-by-word styles the words light up, appear or change one after another, sharing the time of the caption. For many
    captions at once, **Paste text** makes one for each line you write, and **Import** reads subtitle files (SRT and VTT).
@@ -90,10 +96,10 @@ To work in an IDE, run `scripts\setup-deps.ps1` once and open this folder in Vis
    the first time (from 65 MB). **Export** saves them as a subtitle file, for example for YouTube; the export window can do the same next to the video.
    With captions selected, a click on another style changes them and keeps the words. Outline, glow, animation and colours
    are on the right, and **Apply to all captions** gives the others the same look and place.
-11. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
+12. To watch the video on its own, press F11 or the full screen button above the preview; Esc goes back to the editor.
    Shift+F11 opens it in a separate window, for example on a second monitor, while you keep editing. Double-click the video
    or press F11 there to switch between window and full screen. The picture always keeps its shape.
-12. Press **Export** (Ctrl+E).
+13. Press **Export** (Ctrl+E).
 
 | Key | Action | Key | Action |
 |---|---|---|---|
@@ -140,7 +146,7 @@ Your media files are never changed.
 | Folder | Contents | Depends on |
 |---|---|---|
 | `src/core` | Project model, file format, undo history, autosave, SQLite library, logging | Qt Core, SQL |
-| `src/timeline` | Edit operations as plain functions on the model: move, trim, split, snap | core |
+| `src/timeline` | Edit operations as plain functions on the model: move, trim, split, snap. Also the built-in templates | core |
 | `src/sounds` | The built-in music and sound effects, and the small synthesizer that makes them | core |
 | `src/stickers` | The built-in stickers: their drawings, and the white edge and shadow around them | core, Qt Svg |
 | `src/media` | The only code that calls FFmpeg for reading: probing, decoding, thumbnails, waveforms, plus the background import service | FFmpeg |

@@ -10,6 +10,7 @@
 #include "ui/MediaBin.h"
 #include "ui/PresetTile.h"
 #include "ui/StickerPage.h"
+#include "ui/TemplatePage.h"
 #include "ui/Theme.h"
 #include "ui/Widgets.h"
 
@@ -76,6 +77,7 @@ SidePanel::SidePanel(Controller* c, QAction* importAction, QWidget* parent) : QF
     rail->setSpacing(3);
     m_pages = new QStackedWidget;
     m_pages->addWidget(new MediaBin(c, importAction)); // in the order of Page
+    m_pages->addWidget(new TemplatePage(c));
     m_pages->addWidget(new AudioPage(c, importAction));
     m_pages->addWidget(new StickerPage(c));
     m_pages->addWidget(new EffectPage(c));
@@ -84,7 +86,7 @@ SidePanel::SidePanel(Controller* c, QAction* importAction, QWidget* parent) : QF
     m_pages->addWidget(new CaptionPage(c));
     m_pages->addWidget(createTransitionPage(c));
     auto* group = m_group = new QButtonGroup(this);
-    const std::tuple<const char*, const char*, const char*> tabs[] = {{"media", "Media", "Imported files"}, {"audio", "Audio", "Music and sound effects"}, {"sticker", "Stickers", "Stickers to put on the video"},
+    const std::tuple<const char*, const char*, const char*> tabs[] = {{"media", "Media", "Imported files"}, {"template", "Templates", "Ready-made videos for your pictures"}, {"audio", "Audio", "Music and sound effects"}, {"sticker", "Stickers", "Stickers to put on the video"},
                                                                       {"effect", "Effects", "Effects to put over the clips"}, {"filter", "Filters", "Looks for the colours of clips"},
                                                                       {"text", "Text", "Text overlays"}, {"caption", "Captions", "Captions for what is said"}, {"transition", "Transitions", "Transitions between clips"}};
     int index = 0;

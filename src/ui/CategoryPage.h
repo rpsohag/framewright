@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QList>
+#include <QSize>
 #include <QWidget>
 
 class QButtonGroup;
@@ -28,6 +29,7 @@ protected:
         QString search;  ///< in the empty search field
         QString hint;
         QString nothing; ///< when the search finds nothing
+        QSize cell{84, 92}; ///< of a tile; it gets wider to fill the line
     };
     explicit CategoryPage(QWidget* parent) : QWidget(parent) {}
     /// Items of a category must be together.

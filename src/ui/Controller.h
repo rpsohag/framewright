@@ -11,6 +11,7 @@
 #include "sounds/SoundLibrary.h"
 #include "stickers/StickerLibrary.h"
 #include "timeline/EditOps.h"
+#include "timeline/Templates.h"
 
 #include <QAction>
 #include <QHash>
@@ -129,6 +130,9 @@ public:
     void importCaptions(const QString& path);
     /// Writes them all to a subtitle file (SRT or VTT, by its name). Returns what went wrong, if anything.
     static QString writeCaptions(const Project& p, const QString& path);
+
+    /// Builds a template after what is on the timeline, in one step. False if there is nothing to show.
+    bool addTemplate(const VideoTemplate& t, const TemplateChoices& choices);
 
     /// Changes the selected transition, or adds one at a cut picked from the selection and the playhead.
     void applyTransition(TransitionType type);

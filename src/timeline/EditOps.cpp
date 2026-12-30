@@ -1,6 +1,8 @@
 #include "timeline/EditOps.h"
 
+#include <QSizeF>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <type_traits>
 
@@ -265,6 +267,12 @@ Clip makeTextClip(const Project& p, const TextStyle& style, double posY)
     c.posY = posY;
     c.duration = roundToFrame(3 * kSecond, p.fps);
     return c;
+}
+
+double overlayScale(const Project& p, const MediaAsset& a, double size)
+{
+    const QSizeF fitted = QSizeF(a.width, a.height).scaled(p.width, p.height, Qt::KeepAspectRatio);
+    return std::min(1.0, size * std::min(p.width, p.height) / std::sqrt(std::max(1.0, fitted.width() * fitted.height())));
 }
 
 double captionPosition(const Project& p) { return p.height > p.width ? 0.22 : 0.36; }

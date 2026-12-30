@@ -11,6 +11,7 @@
 #include "ui/SidePanel.h"
 #include "ui/SilenceDialog.h"
 #include "ui/SpeechDialog.h"
+#include "ui/TemplateDialog.h"
 #include "ui/Theme.h"
 #include "ui/TimelinePanel.h"
 #include "ui/TimelineView.h"
@@ -24,6 +25,7 @@
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QListView>
+#include <QListWidget>
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -618,6 +620,98 @@ private slots:
         QCOMPARE(effects().size(), 1);
         QCOMPARE(effects()[0].offset, kSecond);
         c.actions.snap->setChecked(true);
+    }
+
+    void templates()
+    {
+        importAll({media("green.png"), media("pattern_1080p.mp4"), media("tone.mp3")});
+        auto& c = m_window->controller();
+        auto* side = m_window->findChild<SidePanel*>();
+        side->showPage(SidePanel::Templates);
+        const auto tile = [&](const char* id) { return m_window->findChild<QAbstractButton*>(QStringLiteral("template-") + id); };
+        QVERIFY(tile("happy-birthday")->isVisible() && tile("happy-birthday")->height() == 136);
+        auto* search = m_window->findChild<QLineEdit*>("templateSearch");
+        search->setText("cake");
+        QVERIFY(tile("happy-birthday")->isVisible() && !tile("film-trailer")->isVisible());
+        search->clear();
+
+        // A click asks for the pictures, words and options.
+        bool asked = false;
+        QTimer::singleShot(0, this, [&] {
+            auto* d = m_window->findChild<TemplateDialog*>();
+            asked = d && d->isVisible() && d->windowTitle().contains("Happy birthday");
+            if (d) d->reject();
+        });
+        tile("happy-birthday")->click();
+        QVERIFY(asked);
+        QVERIFY(project().isEmpty());
+
+        const auto& birthday = *videoTemplate("happy-birthday");
+        {
+            TemplateDialog d(&c, birthday, {}, m_window.get());
+            d.show();
+            auto* list = d.findChild<QListWidget*>("templateMedia");
+            auto* start = d.findChild<QPushButton*>("primary");
+            auto* summary = d.findChild<QLabel*>("templateSummary");
+            QCOMPARE(list->count(), 2); // sound is not a picture
+            QVERIFY(summary->text().contains("2 chosen"));
+            d.findChild<QPushButton*>("templateNone")->click();
+            QVERIFY(!start->isEnabled());
+            const auto click = [&](int i) { QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(list->item(i)).center()); };
+            click(1); // in the order of the clicks
+            click(0);
+            QVERIFY(start->isEnabled() && summary->text().contains("2 chosen"));
+            // Files that are added are chosen too.
+            d.addFiles({media("red.mp4"), media("green.png")});
+            QTRY_COMPARE_WITH_TIMEOUT(list->count(), 3, 20000);
+            QVERIFY(summary->text().contains("3 chosen"));
+
+            d.findChild<QLineEdit*>("templateWords0")->setText("Happy 30th, Kim!");
+            d.findChild<QLineEdit*>("templateWords1")->clear();
+            auto* format = d.findChild<QComboBox*>("templateFormat");
+            QCOMPARE(format->currentData().toSize(), QSize(1920, 1080));
+            format->setCurrentIndex(format->findData(QSize(1080, 1920)));
+            QSignalSpy done(&d, &QDialog::accepted);
+            start->click();
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 60000); // the music is made on first use
+        }
+        QCOMPARE(QSize(project().width, project().height), QSize(1080, 1920));
+        const auto& pictures = project().tracks[project().trackCount(TrackKind::Video) - 1].clips;
+        QCOMPARE(pictures.size(), birthday.shots.size());
+        QCOMPARE(project().asset(pictures[0].assetId)->name, "pattern_1080p.mp4");
+        QCOMPARE(project().asset(pictures[1].assetId)->name, "green.png");
+        QCOMPARE(project().asset(pictures[2].assetId)->name, "red.mp4");
+        QStringList words;
+        int stickers = 0, sounds = 0;
+        for (const auto& t : project().tracks)
+            for (const auto& k : t.clips) {
+                const auto* a = project().asset(k.assetId);
+                if (k.type == ClipType::Text) words.append(k.text.text);
+                else if (StickerLibrary::fromPath(a->path)) ++stickers;
+                else if (SoundLibrary::fromPath(a->path)) ++sounds;
+            }
+        QCOMPARE(words, QStringList{"Happy 30th, Kim!"});
+        QCOMPARE(stickers, 2);
+        QCOMPARE(sounds, 1);
+
+        // All of it is one step.
+        const TimeUs length = project().duration();
+        c.actions.undo->trigger();
+        QVERIFY(project().isEmpty());
+        QCOMPARE(project().width, 1920);
+        c.actions.redo->trigger();
+        QCOMPARE(project().duration(), length);
+
+        // Another one goes behind it and keeps the shape. Now that everything is there, it does not wait.
+        TemplateDialog d(&c, birthday, {}, m_window.get());
+        QVERIFY(!d.findChild<QComboBox*>("templateFormat")->isEnabled());
+        QCOMPARE(d.findChild<QListWidget*>("templateMedia")->count(), 3); // without the stickers
+        QSignalSpy done(&d, &QDialog::accepted);
+        d.findChild<QPushButton*>("primary")->click();
+        QCOMPARE(done.size(), 1);
+        QCOMPARE(QSize(project().width, project().height), QSize(1080, 1920));
+        QVERIFY(std::abs(project().duration() - 2 * length) < kSecond);
+        QTRY_COMPARE(c.playhead(), length);
     }
 
     void stickerLibrary()

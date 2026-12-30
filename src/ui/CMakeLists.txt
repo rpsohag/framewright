@@ -17,6 +17,8 @@ add_library(fw_ui STATIC
     SidePanel.cpp SidePanel.h
     SilenceDialog.cpp SilenceDialog.h
     SpeechDialog.cpp SpeechDialog.h
+    TemplateDialog.cpp TemplateDialog.h
+    TemplatePage.cpp TemplatePage.h
     Theme.cpp Theme.h
     TimelinePanel.cpp TimelinePanel.h
     TimelineView.cpp TimelineView.h

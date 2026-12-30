@@ -29,6 +29,8 @@ inline constexpr TimeUs kDefaultEffect = 3 * kSecond;
 [[nodiscard]] TrackKind trackKindFor(const MediaAsset& a);
 [[nodiscard]] Clip makeAssetClip(const Project& p, const MediaAsset& a);
 [[nodiscard]] Clip makeTextClip(const Project& p, const TextStyle& style, double posY = 0);
+/// Clip::scale for a sticker: all about equally large, whatever their shape. `size` is a share of the shorter side of the canvas.
+[[nodiscard]] double overlayScale(const Project& p, const MediaAsset& a, double size);
 
 /// Puts captions on one track, over everything else if there is no track with room for all of them. Returns their ids.
 QSet<QString> addCaptions(Project& p, const QList<CaptionLine>& lines, const CaptionStyle& style);

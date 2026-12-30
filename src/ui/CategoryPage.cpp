@@ -49,7 +49,7 @@ void CategoryPage::build(const Texts& texts, const QList<Item>& items, const QLi
     }
     l->addWidget(chips);
 
-    m_grid = new FlowBox({84, 92}, 8);
+    m_grid = new FlowBox(texts.cell, 8);
     QString category;
     for (const auto& item : items) {
         if (item.category != category) {
@@ -60,6 +60,7 @@ void CategoryPage::build(const Texts& texts, const QList<Item>& items, const QLi
             m_headings.append(heading);
             m_grid->add(heading);
         }
+        item.tile->setFixedHeight(texts.cell.height());
         m_grid->add(item.tile);
     }
     auto* content = new QWidget;

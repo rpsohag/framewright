@@ -457,9 +457,7 @@ QString Controller::insertAsset(Project& p, const MediaAsset& a, const Placement
         clip.posY = where.position->y();
     }
     if (StickerLibrary::fromPath(a.path)) {
-        // All about equally large, whatever their shape, and over the video instead of after it.
-        const QSizeF fitted = QSizeF(a.width, a.height).scaled(p.width, p.height, Qt::KeepAspectRatio);
-        clip.scale = std::min(1.0, kStickerSize * std::min(p.width, p.height) / std::sqrt(std::max(1.0, fitted.width() * fitted.height())));
+        clip.scale = ops::overlayScale(p, a, kStickerSize); // and over the video instead of after it
         if (where.automatic) {
             const int over = ops::overlayTrack(p, where.start, where.start + clip.duration);
             return over >= 0 ? ops::insertClip(p, clip, over, where.start) : ops::insertOnNewTrack(p, clip, where.start);
@@ -867,6 +865,18 @@ QStringList Controller::recentFilterFiles()
     auto files = QSettings().value("filters/files").toStringList();
     files.removeIf([](const QString& f) { return !isFilterFile(f) || !QFileInfo::exists(f); });
     return files;
+}
+
+bool Controller::addTemplate(const VideoTemplate& t, const TemplateChoices& choices)
+{
+    const bool fresh = session.project().isEmpty();
+    const TimeUs start = session.project().duration();
+    if (!session.edit("Template", [&](Project& p) { return !ops::addTemplate(p, t, choices).isEmpty(); })) return false;
+    session.select({});
+    engine.seek(start);
+    if (fresh) actions.zoomFit->trigger();
+    emit notify(Level::Info, QStringLiteral("%1 is on the timeline. Press Space to watch it. Everything in it can be changed like any other clip.").arg(t.name.toHtmlEscaped()));
+    return true;
 }
 
 void Controller::applyTransition(TransitionType type)
